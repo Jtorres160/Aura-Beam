@@ -122,8 +122,7 @@ describe("writeScanSound", () => {
 
 describe("conventions", () => {
   test("key stays inside the existing aura.* preference namespace", () => {
-    // Matches aura.roiCapture / aura.legacyTimedAuto written by the scanner and
-    // aura.collectionView / aura.searchView written by the card views.
+    // Matches aura.collectionView / aura.searchView written by the card views.
     assert.ok(SCAN_SOUND_KEY.startsWith("aura."), `${SCAN_SOUND_KEY} should be namespaced`);
   });
 

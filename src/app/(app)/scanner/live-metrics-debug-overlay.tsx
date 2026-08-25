@@ -18,14 +18,6 @@ import type { LiveMetrics, LiveMetricsController } from "@/lib/scanner/live-metr
 interface Props {
   /** The scanner's live-metrics controller ref (may be null until created). */
   controllerRef: { current: LiveMetricsController | null };
-  /** Current ROI-capture toggle state (for the A/B calibration button). */
-  roiEnabled?: boolean;
-  /** Flip ROI capture on/off. When omitted, the toggle button is hidden. */
-  onToggleRoi?: () => void;
-  /** Current legacy-timed-auto flag (true = old 4s timer, false = smart). */
-  legacyTimedAuto?: boolean;
-  /** Flip auto-scan between smart and the legacy timer. Hidden when omitted. */
-  onToggleLegacyTimedAuto?: () => void;
 }
 
 interface View {
@@ -41,10 +33,6 @@ const LOG_MS = 1000; // console log ~1Hz (throttled so it never spams)
 
 export function LiveMetricsDebugOverlay({
   controllerRef,
-  roiEnabled,
-  onToggleRoi,
-  legacyTimedAuto,
-  onToggleLegacyTimedAuto,
 }: Props) {
   const [view, setView] = useState<View | null>(null);
   const rafRef = useRef(0);
@@ -115,24 +103,6 @@ export function LiveMetricsDebugOverlay({
         </div>
       ) : (
         <div className="pointer-events-none text-emerald-500/60">warming up…</div>
-      )}
-      {onToggleRoi && (
-        <button
-          type="button"
-          onClick={onToggleRoi}
-          className="mt-1.5 w-full rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-500/20"
-        >
-          ROI: <span className="font-bold text-white">{roiEnabled ? "ON" : "OFF"}</span>
-        </button>
-      )}
-      {onToggleLegacyTimedAuto && (
-        <button
-          type="button"
-          onClick={onToggleLegacyTimedAuto}
-          className="mt-1 w-full rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-500/20"
-        >
-          AUTO: <span className="font-bold text-white">{legacyTimedAuto ? "TIMED" : "SMART"}</span>
-        </button>
       )}
     </div>
   );

@@ -48,8 +48,7 @@ export const ANALYSIS_DIM = 256;
 
 // ─── ROI capture (Phase 4.5 · Commit 2) ──────────────────────────────────────
 
-/** Whether ROI (guide-box) capture is on by default. Behind a dev toggle in the
- *  scanner so ROI can be A/B'd against full-frame during calibration. */
+/** Whether ROI (guide-box) capture is on by default for scanner uploads. */
 export const ROI_CAPTURE_DEFAULT = true;
 
 /** Fraction the guide rect is expanded on EACH side before cropping, so slight

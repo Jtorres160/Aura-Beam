@@ -13,8 +13,7 @@
 export type ScanSound = "on" | "off";
 
 /**
- * Namespaced under `aura.` to match the preferences already written by the
- * scanner (`aura.roiCapture`, `aura.legacyTimedAuto`) and the card views
+ * Namespaced under `aura.` to match the card-view preferences
  * (`aura.collectionView`, `aura.searchView`).
  */
 export const SCAN_SOUND_KEY = "aura.scanSound";

@@ -139,8 +139,7 @@ describe("per-surface keys", () => {
   });
 
   test("keys stay inside the existing aura.* preference namespace", () => {
-    // Matches aura.roiCapture / aura.legacyTimedAuto already written by the
-    // scanner, so all of Aura's client preferences remain greppable as one set.
+    // Keeps Aura's client preferences greppable as one set.
     for (const key of Object.values(CARD_VIEW_KEYS)) {
       assert.ok(key.startsWith("aura."), `${key} should be namespaced`);
     }

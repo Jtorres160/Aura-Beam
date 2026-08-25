@@ -201,7 +201,6 @@ export default function ScannerPage() {
   const autoSkipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isAutoScanningRef = useRef(false); // true lock — prevents overlapping scans
   const lastBulkAddRef = useRef<{ id: string; at: number } | null>(null); // bulk dedup window
-  const autoScanIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [cameraReady, setCameraReady] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -210,10 +209,6 @@ export default function ScannerPage() {
   // Guide overlay box — source of truth for ROI capture (Phase 4.5 · Commit 2).
   const guideRef = useRef<HTMLDivElement>(null);
 
-  // ROI capture toggle. Defaults to ROI_CAPTURE_DEFAULT; a dev-only button (in
-  // the debug overlay) flips it so ROI can be A/B'd against full-frame capture.
-  // Read from a ref at capture time so toggling never re-subscribes the loops.
-  const [roiCaptureEnabled, setRoiCaptureEnabled] = useState(ROI_CAPTURE_DEFAULT);
   const roiCaptureEnabledRef = useRef(ROI_CAPTURE_DEFAULT);
 
   // ─── Live Capture Metrics (Phase 4.5 · Commit 1) ──────────────────────
@@ -226,11 +221,6 @@ export default function ScannerPage() {
   // Machine + a reused 8×8 canvas for duplicate-frame aHashing.
   const smartMachineRef = useRef<SmartCaptureMachine | null>(null);
   const aHashCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  // Dev-only A/B flag: when true, the OLD fixed-4s timer drives auto-scan
-  // instead of smart capture. Defaults to smart. Never shown in production.
-  const [legacyTimedAuto, setLegacyTimedAuto] = useState(false);
-  const legacyTimedAutoRef = useRef(false);
-
   // TEMPORARY runtime opt-in for the SmartCapture diagnostics (Phase 4.5
   // auto/bulk stall debug), so they can run on a phone against an HTTPS
   // Preview deployment. False on the server and on the client's first paint
@@ -366,11 +356,6 @@ export default function ScannerPage() {
   );
 
   const stopCamera = useCallback(() => {
-    // Clean up auto-scan
-    if (autoScanIntervalRef.current) {
-      clearInterval(autoScanIntervalRef.current);
-      autoScanIntervalRef.current = null;
-    }
     isAutoScanningRef.current = false;
     setIsAutoScan(false);
     setIsBulkMode(false);
@@ -546,11 +531,7 @@ export default function ScannerPage() {
         setDisambiguationCandidates((json.candidates as DisambiguationCandidate[]) || []);
         setDisambiguationCardName(json.cardName || "");
         setDisambiguationScanId(json.scanId || null);
-        // Stop auto-scan loop while user picks
-        if (autoScanIntervalRef.current) {
-          clearInterval(autoScanIntervalRef.current);
-          autoScanIntervalRef.current = null;
-        }
+        // Stop auto-scan while user picks.
         isAutoScanningRef.current = false;
         setState("disambiguation");
         return true;
@@ -579,11 +560,7 @@ export default function ScannerPage() {
           playScanChime();
         }
       } else {
-        // Normal Mode logic: Stop auto-scan and show result
-        if (autoScanIntervalRef.current) {
-          clearInterval(autoScanIntervalRef.current);
-          autoScanIntervalRef.current = null;
-        }
+        // Normal Mode logic: stop auto-scan and show result.
         isAutoScanningRef.current = false;
         
         setScanResult(card);
@@ -637,61 +614,13 @@ export default function ScannerPage() {
     return () => engine.stop();
   }, [state, cameraReady, computeRoiForCapture]);
 
-  // ─── ROI Capture Toggle (Phase 4.5 · Commit 2, dev calibration) ───────
-  // Load any persisted preference once, then mirror state → ref so capture
-  // reads the current value without re-subscribing the scan loops.
-  useEffect(() => {
-    if (process.env.NODE_ENV !== "development") return;
-    const saved = window.localStorage.getItem("aura.roiCapture");
-    if (saved === "on" || saved === "off") setRoiCaptureEnabled(saved === "on");
-  }, []);
-
-  useEffect(() => {
-    roiCaptureEnabledRef.current = roiCaptureEnabled;
-  }, [roiCaptureEnabled]);
-
-  const toggleRoiCapture = useCallback(() => {
-    setRoiCaptureEnabled((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("aura.roiCapture", next ? "on" : "off");
-      } catch {
-        /* ignore storage failures — calibration convenience only */
-      }
-      return next;
-    });
-  }, []);
-
-  // ─── Legacy Timed Auto-Scan Toggle (Phase 4.5 · Commit 4, dev A/B) ─────
-  useEffect(() => {
-    if (process.env.NODE_ENV !== "development") return;
-    const saved = window.localStorage.getItem("aura.legacyTimedAuto");
-    if (saved === "on" || saved === "off") setLegacyTimedAuto(saved === "on");
-  }, []);
-
-  useEffect(() => {
-    legacyTimedAutoRef.current = legacyTimedAuto;
-  }, [legacyTimedAuto]);
-
-  const toggleLegacyTimedAuto = useCallback(() => {
-    setLegacyTimedAuto((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem("aura.legacyTimedAuto", next ? "on" : "off");
-      } catch {
-        /* ignore storage failures — calibration convenience only */
-      }
-      return next;
-    });
-  }, []);
-
   // ─── Smart Auto-Capture Loop (Phase 4.5 · Commit 4) ───────────────────
   // Replaces the fixed 4s timer for auto-scan (both Auto and Bulk). Fires only
   // when a frame has been "ready" (evaluateReadiness — the SAME policy the
   // guidance chip uses) for a short dwell, and skips a card still in frame via
-  // 8×8 aHash dedup. The old timer lives on below, gated behind a dev flag.
+  // 8×8 aHash dedup.
   useEffect(() => {
-    if (state !== "scanning" || !isAutoScan || !cameraReady || legacyTimedAuto) return;
+    if (state !== "scanning" || !isAutoScan || !cameraReady) return;
 
     const machine = (smartMachineRef.current ??= new SmartCaptureMachine());
     machine.reset();
@@ -917,46 +846,7 @@ export default function ScannerPage() {
     };
     // smartDiagEnabled resolves once right after mount (while the scanner is
     // still idle), so including it never re-subscribes a live scanning loop.
-  }, [state, isAutoScan, cameraReady, legacyTimedAuto, smartDiagEnabled, captureBestFrame, processScanRequest, computeRoiForCapture, reportAutoSkip, isBulkMode]);
-
-  // ─── Legacy Timed Auto Scan Loop (dev A/B only) ───────────────────────
-  // The original fixed-4s auto-scan. Kept behind the dev `legacyTimedAuto` flag
-  // so smart capture can be compared against it. Not reachable in production.
-  useEffect(() => {
-    if (state === "scanning" && isAutoScan && cameraReady && legacyTimedAuto) {
-      console.log("[AutoScan] Starting LEGACY timed auto-scan loop...");
-
-      autoScanIntervalRef.current = setInterval(async () => {
-        // Use ref-based lock (not state) to prevent overlapping scans
-        if (isAutoScanningRef.current) return;
-        isAutoScanningRef.current = true;
-        setAutoScanBusy(true);
-
-        // Background scans silently skip poor frames (existing behavior): the
-        // loop just tries again on the next tick rather than surfacing an error.
-        const capture = await captureBestFrame(AUTO_FRAME_COUNT, "auto");
-        if (capture.ok) {
-          await processScanRequest(capture.dataUrl, true);
-        }
-
-        isAutoScanningRef.current = false;
-        setAutoScanBusy(false);
-      }, 4000); // Check every 4 seconds
-
-    } else {
-      if (autoScanIntervalRef.current) {
-        clearInterval(autoScanIntervalRef.current);
-        autoScanIntervalRef.current = null;
-      }
-    }
-
-    return () => {
-      if (autoScanIntervalRef.current) {
-        clearInterval(autoScanIntervalRef.current);
-        autoScanIntervalRef.current = null;
-      }
-    };
-  }, [state, isAutoScan, cameraReady, legacyTimedAuto, captureBestFrame, processScanRequest]);
+  }, [state, isAutoScan, cameraReady, smartDiagEnabled, captureBestFrame, processScanRequest, computeRoiForCapture, reportAutoSkip, isBulkMode]);
 
   // ─── Reset / Add to Collection ────────────────────────────────────────
   const resetScan = useCallback(() => {
@@ -1149,7 +1039,6 @@ export default function ScannerPage() {
   useEffect(() => {
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
-      if (autoScanIntervalRef.current) clearInterval(autoScanIntervalRef.current);
       if (autoSkipTimerRef.current) clearTimeout(autoSkipTimerRef.current);
     };
   }, []);
@@ -1320,13 +1209,7 @@ export default function ScannerPage() {
 
                   {/* TEMPORARY dev-only live-metrics HUD (Phase 4.5 calibration). */}
                   {process.env.NODE_ENV === "development" && (
-                    <LiveMetricsDebugOverlay
-                      controllerRef={liveMetricsRef}
-                      roiEnabled={roiCaptureEnabled}
-                      onToggleRoi={toggleRoiCapture}
-                      legacyTimedAuto={legacyTimedAuto}
-                      onToggleLegacyTimedAuto={toggleLegacyTimedAuto}
-                    />
+                    <LiveMetricsDebugOverlay controllerRef={liveMetricsRef} />
                   )}
 
                   {/* Camera Quick Restart + sound. Sound is repeated here because

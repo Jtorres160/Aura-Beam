@@ -14,8 +14,8 @@
 export type CardView = "grid" | "list";
 
 /**
- * Storage keys, namespaced under `aura.` to match the existing preferences
- * written by the scanner (`aura.roiCapture`, `aura.legacyTimedAuto`).
+ * Storage keys, namespaced under `aura.` to match the rest of Aura's client
+ * preferences.
  *
  * Deliberately one key per surface. A binder page of owned cards and a page of
  * search results are read differently — a collector who browses their archive
