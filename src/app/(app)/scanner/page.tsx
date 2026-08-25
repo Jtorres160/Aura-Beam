@@ -1755,7 +1755,11 @@ export default function ScannerPage() {
 
                   <div className="flex items-baseline justify-center gap-2 mt-2">
                     <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-neutral-400">Market</span>
-                    <span className="font-mono text-xl text-emerald-400">${scanResult.prices?.marketPrice?.toFixed(2) || "0.00"}</span>
+                    <span className="font-mono text-xl text-emerald-400">
+                      {formatMarketPrice(scanResult.prices?.marketPrice) ?? (
+                        <span className="text-sm font-normal text-neutral-400">No market data</span>
+                      )}
+                    </span>
                   </div>
 
                   {/* Specs grid — GAME / CONFIDENCE / RARITY, all read straight off
@@ -1904,7 +1908,11 @@ export default function ScannerPage() {
                         </p>
                       </div>
 
-                      <span className="font-mono text-sm shrink-0">${card.prices?.marketPrice?.toFixed(2) || "0.00"}</span>
+                      <span className="font-mono text-sm shrink-0">
+                        {formatMarketPrice(card.prices?.marketPrice) ?? (
+                          <span className="font-normal text-muted-foreground">No market data</span>
+                        )}
+                      </span>
 
                       <Button variant="ghost" size="icon" onClick={() => removeFromBulkQueue(i)} className="shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10">
                         <Trash2 className="h-4 w-4" />
