@@ -446,7 +446,6 @@ export default function ScannerPage() {
       const result = await captureSharpestFrame(videoRef.current, canvasRef.current, {
         frameCount,
         roi: computeRoiForCapture() ?? undefined,
-        debugLabel,
       });
       if (!result.ok) reportCaptureRejection(result.reason, debugLabel);
       return result;
@@ -516,14 +515,6 @@ export default function ScannerPage() {
             json.requiresDisambiguation ? `disambiguation (${json.candidates?.length ?? 0} candidates)` : `accepted: ${json.data?.name ?? "?"}`
           }`,
         });
-      }
-
-      // Log exactly what the AI OCR read for debugging purposes
-      if (json.ocrData) {
-        console.log("=========================================");
-        console.log("[AI OCR DEBUG] Raw Extractions from Card:");
-        console.log(json.ocrData);
-        console.log("=========================================");
       }
 
       // AI is uncertain — show disambiguation grid for user to pick

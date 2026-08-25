@@ -178,8 +178,6 @@ export interface CaptureOptions {
   quality?: number;
   /** Crop rectangle in source pixels. When omitted, the full frame is used. */
   roi?: CaptureRegion;
-  /** TEMPORARY label for dev capture logging (e.g. "manual", "auto"). */
-  debugLabel?: string;
 }
 
 // ─── Frame drawing ──────────────────────────────────────────────────────────
@@ -413,18 +411,6 @@ export async function captureSharpestFrame(
     encodedW: best.canvas.width,
     encodedH: best.canvas.height,
   };
-
-  // TEMPORARY (Phase 4.5) — verify ROI vs full-frame dimensions across devices.
-  if (process.env.NODE_ENV === "development") {
-    const label = opts.debugLabel ? ` [${opts.debugLabel}]` : "";
-    const roiStr = roi
-      ? `${Math.round(roi.sw)}x${Math.round(roi.sh)}@${Math.round(roi.sx)},${Math.round(roi.sy)}`
-      : "full-frame";
-    console.log(
-      `[ROICapture]${label} source=${debug.sourceW}x${debug.sourceH} ` +
-        `roi=${roiStr} encoded=${debug.encodedW}x${debug.encodedH}`
-    );
-  }
 
   return {
     ok: true,
