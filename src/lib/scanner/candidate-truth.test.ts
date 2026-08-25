@@ -19,13 +19,18 @@
 
 import { describe, test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import type { CandidateSourceStatus } from "@/lib/scanner/candidates";
 
-import {
+// These tests pin the LIVE provider truth boundary. A developer may have the
+// local catalog enabled in `.env`, so force the flag off before candidates.ts
+// snapshots CATALOG_LOCAL_ENABLED at module import time.
+process.env.CATALOG_LOCAL_ENABLED = "0";
+
+const {
   fetchAllPrintings,
   classifyCandidateOutcome,
   CANDIDATE_SOURCE_LABELS,
-  type CandidateSourceStatus,
-} from "@/lib/scanner/candidates";
+} = await import("@/lib/scanner/candidates");
 import { messageForUnavailableSources } from "@/lib/scanner/failure";
 import type { CandidatePrinting } from "@/lib/scanner/evidence";
 

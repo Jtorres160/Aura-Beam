@@ -40,16 +40,21 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
 import { formatPokemonCard } from "@/lib/services/pokemon";
-import {
+import type { CatalogCardRow, CatalogDb } from "@/lib/services/pokemon-catalog";
+
+// This file tests local-catalog helpers directly, but its flag assertion must
+// not depend on a developer's `.env`. Control the flag before pokemon-catalog.ts
+// and candidates.ts snapshot CATALOG_LOCAL_ENABLED at module import time.
+process.env.CATALOG_LOCAL_ENABLED = "0";
+
+const {
   CATALOG_LOCAL_ENABLED,
   formatCatalogCard,
   catalogSearchBySetAndNumber,
   catalogFetchAllPrintings,
   catalogFetchCardById,
-  type CatalogCardRow,
-  type CatalogDb,
-} from "@/lib/services/pokemon-catalog";
-import { fetchPokemonPrintingsLocal } from "@/lib/scanner/candidates";
+} = await import("@/lib/services/pokemon-catalog");
+const { fetchPokemonPrintingsLocal } = await import("@/lib/scanner/candidates");
 import type { CandidatePrinting } from "@/lib/scanner/evidence";
 
 // ─── Fixtures: raw pokemontcg.io card objects across eras/edge cases ─────────
@@ -334,10 +339,10 @@ describe("catalogFetchAllPrintings — newest-first ordering (M7)", () => {
 // ─── 4. The flag ships OFF ────────────────────────────────────────────────────
 
 describe("CATALOG_LOCAL_ENABLED — off unless explicitly enabled", () => {
-  test("default (env unset) is OFF — the committed state, per M4 ground rules", () => {
+  test("test-controlled flag-off env is OFF — independent of local .env", () => {
     // The existing candidate-truth / printing-lookup suites run in this same
     // flag-off env and exercise the live Pokémon paths; their passing is the
-    // byte-identical-when-off guarantee. This just asserts the default.
+    // byte-identical-when-off guarantee. This just asserts the controlled state.
     assert.equal(CATALOG_LOCAL_ENABLED, process.env.CATALOG_LOCAL_ENABLED === "1");
     assert.equal(CATALOG_LOCAL_ENABLED, false);
   });

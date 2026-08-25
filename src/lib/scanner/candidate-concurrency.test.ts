@@ -20,7 +20,12 @@
 import { describe, test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
-import { fetchAllPrintings } from "@/lib/scanner/candidates";
+// This suite verifies the LIVE Pokemon provider topology. Local catalog hits
+// intentionally bypass those provider calls, so the flag must be controlled
+// before candidates.ts reads it at import time.
+process.env.CATALOG_LOCAL_ENABLED = "0";
+
+const { fetchAllPrintings } = await import("@/lib/scanner/candidates");
 
 const realFetch = globalThis.fetch;
 

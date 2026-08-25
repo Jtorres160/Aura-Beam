@@ -24,7 +24,12 @@
 import { describe, test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
-import { fetchPrintingById, fetchPrintingByIdAcrossGames } from "@/lib/scanner/candidates";
+// These tests exercise LIVE provider by-id failure semantics. A local `.env`
+// may enable catalog serving, so force flag-off before candidates.ts snapshots
+// CATALOG_LOCAL_ENABLED at import time.
+process.env.CATALOG_LOCAL_ENABLED = "0";
+
+const { fetchPrintingById, fetchPrintingByIdAcrossGames } = await import("@/lib/scanner/candidates");
 import { messageForUnavailableSelection, messageForUnavailableAdd } from "@/lib/scanner/failure";
 
 const realFetch = globalThis.fetch;
