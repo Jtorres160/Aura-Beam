@@ -110,6 +110,19 @@ function archiveCaption(archive: ArchiveContext | null): string | null {
   return "New to your archive · first from this set";
 }
 
+const STRONG_SCAN_RESULT_METHODS = new Set([
+  "set-cn-verified",
+  "name-cn-total-verified",
+  "single-printing",
+  "user-selection",
+]);
+
+function scanResultCaption(method?: string | null): string {
+  return method && STRONG_SCAN_RESULT_METHODS.has(method)
+    ? "Match found · New entry"
+    : "Suggested match · New entry";
+}
+
 /**
  * Width of the card-sized frames on the paper states (idle slot, processing).
  *
@@ -1644,10 +1657,10 @@ export default function ScannerPage() {
                         isAdding && "opacity-50 cursor-not-allowed"
                       )}
                     >
-                      {/* Best-match badge — vision's top pick */}
+                      {/* Suggested badge — vision's top pick */}
                       {candidate.isBestMatch && (
                         <div className="absolute top-1.5 left-1.5 z-10 flex items-center gap-1 rounded-full bg-brass px-2 py-0.5 shadow-sm">
-                          <span className="font-mono text-[9px] font-semibold uppercase tracking-wide text-white">Best match</span>
+                          <span className="font-mono text-[9px] font-semibold uppercase tracking-wide text-white">Suggested</span>
                         </div>
                       )}
                       {/* Card Image */}
@@ -1719,7 +1732,7 @@ export default function ScannerPage() {
               <motion.div key="result" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, y: -12 }} className="py-4 space-y-5">
                 {/* Catalog entry caption */}
                 <p className="text-center font-mono text-[11px] uppercase tracking-[0.2em] text-amber-500/80">
-                  Match found · New entry
+                  {scanResultCaption(scanResult.method)}
                 </p>
 
                 {/* The card itself, entering the archive. The accent is a wash in
