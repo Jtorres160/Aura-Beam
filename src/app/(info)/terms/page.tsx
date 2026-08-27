@@ -18,7 +18,7 @@ export default function TermsPage() {
       </div>
 
       <p className="text-sm text-muted-foreground leading-relaxed">
-        Please read these Terms of Service ("Terms", "Terms of Service") carefully before using the <a href="https://aura-beam.vercel.app" className="text-primary hover:underline">https://aura-beam.vercel.app</a> website (the "Service") operated by Aura ("us", "we", or "our").
+        Please read these Terms of Service (&quot;Terms&quot;, &quot;Terms of Service&quot;) carefully before using the <a href="https://aura-beam.vercel.app" className="text-primary hover:underline">https://aura-beam.vercel.app</a> website (the &quot;Service&quot;) operated by Aura (&quot;us&quot;, &quot;we&quot;, or &quot;our&quot;).
       </p>
 
       {/* Policy Content */}
@@ -51,7 +51,14 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold text-foreground">4. Intellectual Property & Fair Use</h2>
+          <h2 className="text-lg font-bold text-foreground">4. AI and Scanner Results</h2>
+          <p>
+            Aura uses automated systems and third-party AI services to read trading card images and suggest likely card matches. Scanner results can be wrong, incomplete, delayed, or unavailable. You are responsible for reviewing card identity, edition, condition, price, and other details before relying on a result.
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-foreground">5. Intellectual Property & Fair Use</h2>
           <p>
             Aura is a utility application designed to help fans track their collection.
           </p>
@@ -62,7 +69,21 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold text-foreground">5. Prohibited Activities</h2>
+          <h2 className="text-lg font-bold text-foreground">6. Reviews, Testimonials, and Feedback</h2>
+          <p>
+            If Aura displays reviews, testimonials, or user feedback, they must reflect real experiences and any material connection, incentive, or sponsorship must be disclosed. You may not submit fake reviews, impersonate another person, use automated tools to manipulate ratings, or provide endorsements that misrepresent your experience with Aura.
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-foreground">7. Subscriptions and Payments</h2>
+          <p>
+            Aura does not currently offer paid subscriptions during the private beta. If paid plans, free trials, or auto-renewing subscriptions are introduced, the price, renewal terms, cancellation method, refund rules, and billing provider terms will be presented before purchase.
+          </p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-foreground">8. Prohibited Activities</h2>
           <p>You agree not to engage in any of the following prohibited behaviors:</p>
           <ul className="list-disc pl-5 space-y-2">
             <li>Using any scraper, robot, spider, or automated scripts to collect card information or prices from our website.</li>
@@ -73,24 +94,27 @@ export default function TermsPage() {
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold text-foreground">6. Termination</h2>
+          <h2 className="text-lg font-bold text-foreground">9. Termination and Account Deletion</h2>
           <p>
             We may terminate or suspend access to our Service immediately, without prior notice or liability, for any reason whatsoever, including without limitation if you breach the Terms.
           </p>
           <p>
             All provisions of the Terms which by their nature should survive termination shall survive termination, including, without limitation, ownership provisions, warranty disclaimers, indemnity, and limitations of liability.
           </p>
+          <p>
+            You may delete your account from Settings. Account deletion removes account-linked records from Aura&apos;s primary database except where limited retention is required or permitted by law, security, abuse prevention, or dispute handling.
+          </p>
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold text-foreground">7. Limitation of Liability</h2>
+          <h2 className="text-lg font-bold text-foreground">10. Limitation of Liability</h2>
           <p>
             In no event shall Aura, nor its directors, employees, partners, agents, suppliers, or affiliates, be liable for any indirect, incidental, special, consequential, or punitive damages, including without limitation, loss of profits, data, use, goodwill, or other intangible losses, resulting from (i) your access to or use of or inability to access or use the Service; (ii) any conduct or content of any third party on the Service; (iii) any content obtained from the Service; and (iv) unauthorized access, use, or alteration of your transmissions or content.
           </p>
         </section>
 
         <section className="space-y-3">
-          <h2 className="text-lg font-bold text-foreground">8. Governing Law</h2>
+          <h2 className="text-lg font-bold text-foreground">11. Governing Law</h2>
           <p>
             Our failure to enforce any right or provision of these Terms will not be considered a waiver of those rights. If any provision of these Terms is held to be invalid or unenforceable by a court, the remaining provisions of these Terms will remain in effect. These Terms constitute the entire agreement between us regarding our Service.
           </p>

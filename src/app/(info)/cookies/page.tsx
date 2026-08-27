@@ -18,7 +18,7 @@ export default function CookiesPage() {
       </div>
 
       <p className="text-sm text-muted-foreground leading-relaxed">
-        This Cookie Policy explains how Aura ("we", "us", or "our") uses cookies and similar tracking technologies when you use our website at <a href="https://aura-beam.vercel.app" className="text-primary hover:underline">https://aura-beam.vercel.app</a> (the "Service").
+        This Cookie Policy explains how Aura (&quot;we&quot;, &quot;us&quot;, or &quot;our&quot;) uses cookies and similar tracking technologies when you use our website at <a href="https://aura-beam.vercel.app" className="text-primary hover:underline">https://aura-beam.vercel.app</a> (the &quot;Service&quot;).
       </p>
 
       {/* Policy Content */}
@@ -36,7 +36,7 @@ export default function CookiesPage() {
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-foreground">2. Why Do We Use Cookies?</h2>
           <p>
-            We use first-party and third-party cookies for several reasons. Some cookies are required for technical reasons in order for our Service to operate, and we refer to these as "essential" or "strictly necessary" cookies. Other cookies enable us to track and target the interests of our users to enhance the experience on our Service.
+            We use first-party cookies and similar local storage for several reasons. Some storage is required for the Service to operate, and we refer to this as &quot;essential&quot; or &quot;strictly necessary.&quot; We do not currently use advertising cookies or cross-site behavioral advertising cookies.
           </p>
         </section>
 
@@ -55,16 +55,18 @@ export default function CookiesPage() {
 
             <div className="space-y-2">
               <h3 className="text-sm font-semibold text-foreground">B. Functionality and Preference Settings</h3>
-              <p>We use browser local storage (similar to cookies) to retain your interface preferences between sessions. This includes:</p>
+              <p>We use browser local storage, which is similar to cookies, to retain your interface preferences between sessions. This includes:</p>
               <ul className="list-disc pl-5 space-y-1 text-xs">
-                <li>Theme preferences (saving your dark theme preference so the screen doesn't flicker light mode when loading)</li>
+                <li>Theme preferences (saving your dark theme preference so the screen does not flicker light mode when loading)</li>
                 <li>Camera device ID configuration (saving which phone/webcam camera you selected for card scanning)</li>
+                <li>Card-view and scan-sound preferences</li>
+                <li>Your cookie-consent banner choice</li>
               </ul>
             </div>
 
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-foreground">C. Performance & Analytics Cookies</h3>
-              <p>We may use third-party analytics (such as Vercel Web Analytics) which place light diagnostic identifiers on your device to log page speeds, error rates, and load times. This helps us ensure the card scanner builds and API responses are functioning correctly across different devices.</p>
+              <h3 className="text-sm font-semibold text-foreground">C. Error Monitoring and Diagnostics</h3>
+              <p>We may use error monitoring, such as Sentry, to understand crashes and server errors. Aura configures this for errors only, disables session replay by default, and redacts inline scan-image data from error events. If we add analytics, advertising cookies, or tracking later, we will update this policy and provide any consent or opt-out controls required by law.</p>
             </div>
           </div>
         </section>
@@ -72,10 +74,10 @@ export default function CookiesPage() {
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-foreground">4. How Can I Control Cookies?</h2>
           <p>
-            You have the right to decide whether to accept or reject cookies. You can set or amend your web browser controls to accept or refuse cookies. If you choose to reject essential cookies, you may still use our website, though your access to secure dashboard binders, collections, and account profiles will be disabled because we cannot keep you logged in without cookies.
+            You can set or amend your web browser controls to accept or refuse cookies. Essential authentication cookies are required for secure account features such as dashboard binders, collections, and account profiles. If optional analytics or advertising storage is introduced later, Aura will provide the required controls before using it.
           </p>
           <p>
-            To manage your cookies, check your browser's help menu (typically under "Privacy & Security" or "Clear Browsing Data").
+            To manage your cookies, check your browser&apos;s help menu (typically under &quot;Privacy &amp; Security&quot; or &quot;Clear Browsing Data&quot;).
           </p>
         </section>
 
