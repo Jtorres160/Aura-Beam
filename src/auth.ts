@@ -6,6 +6,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { SignJWT, jwtVerify } from "jose";
 import { verifyPassword } from "./lib/password";
 import { devSession, ensureDevUser, isDevAuthBypassEnabled } from "./lib/auth-dev-bypass";
+import { checkedSessionToken } from "./lib/session-revocation";
 
 const JWT_SECRET = process.env.NEXTAUTH_SECRET;
 
@@ -124,30 +125,14 @@ export const { handlers, auth: nextAuth, signIn, signOut } = NextAuth({
   },
   callbacks: {
     async jwt({ token, user }) {
-      if (user) {
-        token.id = user.id;
-        token.role = (user as any).role;
-      }
-      return token;
+      return checkedSessionToken(token, user?.id, (id) =>
+        prisma.user.findUnique({ where: { id }, select: { sessionVersion: true, role: true } })
+      );
     },
     async session({ session, token }) {
       if (session.user) {
         session.user.id = token.id as string;
         (session.user as any).role = token.role;
-
-        // Generate an accessToken for backend API authentication
-        const secretKey = new TextEncoder().encode(JWT_SECRET);
-        const accessToken = await new SignJWT({
-          id: token.id,
-          email: session.user.email,
-          role: token.role,
-        })
-          .setProtectedHeader({ alg: "HS256" })
-          .setIssuedAt()
-          .setExpirationTime("30d")
-          .sign(secretKey);
-
-        (session as any).accessToken = accessToken;
       }
       return session;
     },

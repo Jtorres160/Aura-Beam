@@ -14,6 +14,8 @@ export default function SettingsPage() {
   const [confirmText, setConfirmText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isRevoking, setIsRevoking] = useState(false);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   const userName = session?.user?.name || "Aura collector";
   const userEmail = session?.user?.email || "";
@@ -42,6 +44,24 @@ export default function SettingsPage() {
       setDeleteError("We could not reach the server. Check your connection and try again.");
     } finally {
       setIsDeleting(false);
+    }
+  }
+
+  async function revokeSessions() {
+    setIsRevoking(true);
+    setRevokeError(null);
+    try {
+      const res = await fetch("/api/account/sessions/revoke", { method: "POST" });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success) {
+        setRevokeError(json?.message || "Could not sign out all devices. Try again.");
+        return;
+      }
+      await signOut({ callbackUrl: "/login" });
+    } catch {
+      setRevokeError("Could not reach Aura. Check your connection and try again.");
+    } finally {
+      setIsRevoking(false);
     }
   }
 
@@ -97,6 +117,17 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card> */}
+
+      <Card className="glass border-border/50">
+        <CardHeader><CardTitle className="text-base">Account security</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm text-muted-foreground">Sign out every device using this Aura account. You will need to sign in again here too.</p>
+          {revokeError && <p role="alert" className="text-sm text-destructive">{revokeError}</p>}
+          <Button type="button" variant="outline" disabled={isRevoking} onClick={revokeSessions}>
+            {isRevoking ? "Signing out..." : "Sign out all devices"}
+          </Button>
+        </CardContent>
+      </Card>
 
       <Card className="border-destructive/40 bg-destructive/5">
         <CardHeader>

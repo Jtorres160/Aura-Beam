@@ -21,6 +21,7 @@ model User {
   image         String?
   username      String?   @unique
   role          String    @default("USER")
+  sessionVersion Int      @default(0)
   plan          String    @default("FREE")
   scansToday    Int       @default(0)
   scansResetAt  DateTime  @default(now())
