@@ -49,6 +49,7 @@ import { formatMarketPrice } from "@/lib/cards/market-price";
 import { RevealPlate } from "@/components/scanner/reveal-plate";
 import { ReportIssue } from "@/components/scanner/report-issue";
 import { revealAccentHex } from "@/lib/cards/card-color";
+import { PendingScannerWriteStore, type PendingScannerWrite } from "@/lib/collections/pending-scanner-write";
 import type { SavedCard, DisambiguationCandidate, PostAddArchive } from "@/types/card";
 import type { ArchiveContext } from "@/types";
 
@@ -201,7 +202,29 @@ export default function ScannerPage() {
   const autoSkipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isAutoScanningRef = useRef(false); // true lock — prevents overlapping scans
   const lastBulkAddRef = useRef<{ id: string; at: number } | null>(null); // bulk dedup window
+  const pendingStoreRef = useRef<PendingScannerWriteStore | null>(null);
+  const [pendingWrite, setPendingWrite] = useState<PendingScannerWrite | null>(null);
+  const [storageAvailable, setStorageAvailable] = useState<boolean | null>(null);
+  const [storageRecoveryProblem, setStorageRecoveryProblem] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState("");
   const [cameraReady, setCameraReady] = useState(false);
+
+  const pendingStore = useCallback(() => {
+    if (!pendingStoreRef.current) {
+      let storage: Storage | null = null;
+      try { storage = window.sessionStorage; } catch { /* private-mode storage can be unavailable */ }
+      pendingStoreRef.current = new PendingScannerWriteStore(storage);
+    }
+    return pendingStoreRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (!session?.user?.id) { setPendingWrite(null); return; }
+    const store = pendingStore();
+    setPendingWrite(store.load(session.user.id));
+    setStorageAvailable(store.storageAvailable);
+    setStorageRecoveryProblem(store.recoveryProblem);
+  }, [session?.user?.id, pendingStore]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -920,21 +943,21 @@ export default function ScannerPage() {
     if (!session?.user?.id || !scanResult?.id) return;
     setIsAdding(true);
     try {
-      const res = await fetch(`/api/collections/add`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        // scanId links this add back to the scan that proposed the card, so an
-        // auto-accepted match learns whether the collector kept it. Purely
-        // observational on the server — it never affects whether the add works.
-        body: JSON.stringify({ cardId: scanResult.id, scanId: scanResult.historyId }),
-      });
-      if (!res.ok) throw new Error("Failed to add to collection");
-      const json = await res.json().catch(() => null);
-      setPostAddArchive(json?.archive ?? null);
+      const store = pendingStore();
+      const result = await store.save(
+        session.user.id,
+        { kind: "single", payload: { cardId: scanResult.id, scanId: scanResult.historyId } },
+        undefined, undefined,
+        (operation, available) => { setPendingWrite(operation); setStorageAvailable(available); },
+      );
+      setPendingWrite(store.load(session.user.id));
+      setStorageAvailable(store.storageAvailable);
+      if (result.outcome !== "success") {
+        setRecoveryNotice(result.message);
+        return;
+      }
+      setPostAddArchive(result.archive);
       setAddSuccess(true);
-    } catch (error) {
-      console.error(error);
-      alert("Failed to add card to collection.");
     } finally {
       setIsAdding(false);
     }
@@ -976,19 +999,50 @@ export default function ScannerPage() {
     if (!session?.user?.id || bulkQueue.length === 0) return;
     setIsAdding(true);
     try {
-      const cardIds = bulkQueue.map((c) => c.id);
-      const res = await fetch(`/api/collections/add/bulk`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cardIds }),
-      });
-      if (!res.ok) throw new Error("Failed to add bulk to collection");
-      const json = await res.json().catch(() => null);
-      setPostAddArchive(json?.archive ?? null);
+      const store = pendingStore();
+      const result = await store.save(
+        session.user.id,
+        { kind: "bulk", payload: { cardIds: bulkQueue.map((card) => card.id) } },
+        undefined, undefined,
+        (operation, available) => { setPendingWrite(operation); setStorageAvailable(available); },
+      );
+      setPendingWrite(store.load(session.user.id));
+      setStorageAvailable(store.storageAvailable);
+      if (result.outcome !== "success") {
+        setRecoveryNotice(result.message);
+        return;
+      }
+      setPostAddArchive(result.archive);
       setAddSuccess(true);
-    } catch (error) {
-      console.error(error);
-      alert("Failed to add cards to collection.");
+    } finally {
+      setIsAdding(false);
+    }
+  };
+
+  const retryPendingWrite = async () => {
+    if (!session?.user?.id || !pendingWrite) return;
+    const operation = pendingWrite;
+    const store = pendingStore();
+    setIsAdding(true);
+    setRecoveryNotice("");
+    try {
+      const result = await store.retry(session.user.id);
+      setPendingWrite(store.load(session.user.id));
+      setStorageAvailable(store.storageAvailable);
+      if (!result) return;
+      if (result.outcome === "success") {
+        const matchesSingle = operation.kind === "single" && state === "result" &&
+          scanResult?.id === operation.payload.cardId;
+        const matchesBulk = operation.kind === "bulk" && state === "bulk-review" &&
+          JSON.stringify(bulkQueue.map((card) => card.id)) === JSON.stringify(operation.payload.cardIds);
+        if (matchesSingle || matchesBulk) {
+          setPostAddArchive(result.archive);
+          setAddSuccess(true);
+        }
+        setRecoveryNotice("Collection save confirmed. The receipt was reused if this request had already completed.");
+      } else {
+        setRecoveryNotice(result.message);
+      }
     } finally {
       setIsAdding(false);
     }
@@ -1080,6 +1134,22 @@ export default function ScannerPage() {
             <p className="text-sm text-muted-foreground mt-1">Identify a card and enter it into your archive.</p>
           </div>
           <SoundToggle sound={scanSound} onChange={setScanSound} />
+        </div>
+      )}
+
+      {(pendingWrite || storageAvailable === false || storageRecoveryProblem || recoveryNotice) && (
+        <div className="mx-4 mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" role="status">
+          {pendingWrite && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p>A {pendingWrite.kind === "bulk" ? `${pendingWrite.payload.cardIds.length}-card batch` : "card"} save is awaiting confirmation. Retry this exact save before adding another card.</p>
+              <Button type="button" size="sm" disabled={isAdding} onClick={retryPendingWrite}>
+                {isAdding ? "Checking save..." : "Retry pending save"}
+              </Button>
+            </div>
+          )}
+          {storageAvailable === false && <p>Tab storage is unavailable. Keep this tab open while retrying; after a reload, check your collection before adding again.</p>}
+          {storageRecoveryProblem && <p>A previous pending save could not be recovered. Check your collection before adding again.</p>}
+          {recoveryNotice && <p>{recoveryNotice}</p>}
         </div>
       )}
 
