@@ -31,6 +31,7 @@ model User {
   accounts       Account[]
   sessions       Session[]
   collections    Collection[]
+  collectionWrites CollectionWrite[]
   scanHistory    ScanHistory[]
   watchlist      Watchlist[]
   notifications  Notification[]
@@ -186,6 +187,19 @@ model CollectionCard {
 
   @@unique([collectionId, cardId])
   @@map("collection_cards")
+}
+
+model CollectionWrite {
+  userId      String
+  key         String
+  requestHash String
+  response    Json
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, key])
+  @@map("collection_writes")
 }
 
 // ─── Scan History ───────────────────────────────────────────────────

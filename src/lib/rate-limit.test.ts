@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONTACT_BURST_LIMIT, checkContactBurst, clientKeyFromHeaders } from "@/lib/rate-limit";
+import { CONTACT_BURST_LIMIT, checkContactBurst, clientKeyFromHeaders, secondsUntilUtcReset } from "@/lib/rate-limit";
+
+test("scan limit expiry rounds up to the next UTC day", () => {
+  assert.equal(secondsUntilUtcReset(new Date("2026-11-19T23:59:59.500Z")), 1);
+  assert.equal(secondsUntilUtcReset(new Date("2026-11-20T00:00:00Z")), 86_400);
+});
 
 // Scoped to the contact limiter added with the contact form. The shared
 // sliding-window helper is exercised through it.

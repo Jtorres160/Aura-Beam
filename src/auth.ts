@@ -46,7 +46,7 @@ export const { handlers, auth: nextAuth, signIn, signOut } = NextAuth({
           algorithms: ["HS256"],
         });
         return payload as any;
-      } catch (e) {
+      } catch {
         return null;
       }
     },
@@ -87,10 +87,11 @@ export const { handlers, auth: nextAuth, signIn, signOut } = NextAuth({
         password: { label: "Password", type: "password" },
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) return null;
+        if (typeof credentials?.email !== "string" || typeof credentials?.password !== "string") return null;
 
-        const email = (credentials.email as string).toLowerCase().trim();
-        const password = credentials.password as string;
+        const email = credentials.email.toLowerCase().trim();
+        const password = credentials.password;
+        if (!email || email.length > 254 || !password || password.length > 1024) return null;
 
         const user = await prisma.user.findUnique({
           where: { email },

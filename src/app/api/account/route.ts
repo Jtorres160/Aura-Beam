@@ -14,6 +14,8 @@ export async function DELETE() {
   try {
     await dbRetry(() =>
       prisma.$transaction(async (tx) => {
+        const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "users" WHERE "id" = ${userId} FOR UPDATE`;
+        if (rows.length === 0) return;
         await tx.scanFeedback.deleteMany({ where: { userId } });
         await tx.captureRejection.deleteMany({ where: { userId } });
         await tx.scanHistory.deleteMany({ where: { userId } });

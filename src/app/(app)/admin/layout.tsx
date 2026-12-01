@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
-import { checkAdmin } from "@/lib/admin-auth";
+import { checkLiveAdmin } from "@/lib/admin-auth";
 
 // Server-side gate for the whole /admin subtree. The proxy middleware only
 // enforces *authentication* on /admin (any logged-in user passes); role is
@@ -13,7 +13,7 @@ export default async function AdminLayout({
   children: React.ReactNode;
 }) {
   const session = await auth();
-  const gate = checkAdmin(session);
+  const gate = await checkLiveAdmin(session);
   if (!gate.ok) {
     // Not signed in at all → login; signed in but not admin → back into the app.
     redirect(gate.status === 401 ? "/login" : "/insights");

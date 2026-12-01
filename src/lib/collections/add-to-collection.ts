@@ -24,6 +24,7 @@ export interface AddToCollectionInput {
   game?: string;
   /** Present only for adds originating from a scan review screen. */
   scanId?: string;
+  idempotencyKey?: string;
 }
 
 export type AddToCollectionResult =
@@ -38,7 +39,7 @@ const FALLBACK: Record<number, string> = {
 };
 const GENERIC = "We couldn't add this card to your collection. Try again in a moment.";
 const UNREACHABLE =
-  "We couldn't reach Aura to add this card, so nothing was saved. Check your connection and try again.";
+  "Aura couldn't confirm the add. Check your collection before retrying.";
 
 /**
  * POST the add and return a verdict the caller can render directly.
@@ -53,13 +54,16 @@ export async function addCardToCollection(
 ): Promise<AddToCollectionResult> {
   let res: Response;
   try {
+    const { idempotencyKey, ...body } = input;
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (idempotencyKey) headers.set("Idempotency-Key", idempotencyKey);
     res = await fetchImpl("/api/collections/add", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
+      headers,
+      body: JSON.stringify(body),
     });
   } catch {
-    // The request never completed, so we know nothing about the server's state.
+    // The response may have been lost after the server saved the card.
     return { ok: false, message: UNREACHABLE };
   }
 

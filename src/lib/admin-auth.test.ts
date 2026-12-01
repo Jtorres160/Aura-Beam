@@ -16,7 +16,17 @@ import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import type { Session } from "next-auth";
 
-import { checkAdmin } from "@/lib/admin-auth";
+import { checkAdmin, checkLiveAdmin } from "@/lib/admin-auth";
+
+test("live admin lookup rejects a demoted or deleted account even with an admin token", async () => {
+  assert.deepEqual(await checkLiveAdmin(session("ADMIN"), async () => "USER"), {
+    ok: false, status: 403, message: "Forbidden",
+  });
+  assert.deepEqual(await checkLiveAdmin(session("ADMIN"), async () => undefined), {
+    ok: false, status: 401, message: "Unauthorized",
+  });
+  assert.equal((await checkLiveAdmin(session("ADMIN"), async () => "ADMIN")).ok, true);
+});
 
 // A session shaped like the real one (see the session callback in auth.ts),
 // built inline so no auth stack is imported. `role` is optional, matching the

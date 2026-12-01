@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
-import { checkAdmin } from "@/lib/admin-auth";
+import { checkLiveAdmin } from "@/lib/admin-auth";
 import {
   ADMIN_USERS_PAGE_SIZE,
   parsePage,
@@ -21,7 +21,7 @@ import {
 export async function GET(request: NextRequest) {
   try {
     const session = await auth();
-    const gate = checkAdmin(session);
+    const gate = await checkLiveAdmin(session);
     if (!gate.ok) {
       return NextResponse.json({ success: false, message: gate.message }, { status: gate.status });
     }

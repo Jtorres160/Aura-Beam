@@ -6,9 +6,7 @@
 //      serverless: each warm instance keeps its own window, so the effective
 //      global limit is (instances × limit). That still stops the runaway
 //      client loop and the abusive script, which is the point.
-//   2. DAILY — enforced by the caller against ScanHistory (persistent, exact
-//      for saved scans). Attempts that end in disambiguation don't count,
-//      which errs in the user's favor.
+//   2. DAILY — enforced before paid OCR by a shared account row in PostgreSQL.
 //
 // Limits are deliberately generous: bulk mode at one scan every ~3 seconds is
 // 20/min, well inside the burst cap. Honest users should never see a 429.
@@ -16,7 +14,7 @@
 /** Max scan requests per user per minute (burst). */
 export const SCAN_BURST_LIMIT = 30;
 /**
- * Max SAVED scans per user per day.
+ * Max paid scan attempts per user per UTC day.
  *
  * Sized for the tester window: 1000 was a runaway guard for a single-owner
  * world, not a cost ceiling. With multiple concurrent testers the per-user cap
@@ -178,4 +176,9 @@ export function clientKeyFromHeaders(headers: Headers): string {
 /** Start of the current UTC day — the boundary the daily cap counts within. */
 export function startOfUtcDay(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
+
+export function secondsUntilUtcReset(now = new Date()): number {
+  const nextDay = startOfUtcDay(now).getTime() + 86_400_000;
+  return Math.ceil((nextDay - now.getTime()) / 1000);
 }

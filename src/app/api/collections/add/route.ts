@@ -4,6 +4,8 @@ import { auth } from "@/auth";
 import { fetchPrintingById, fetchPrintingByIdAcrossGames } from "@/lib/scanner/candidates";
 import { messageForUnavailableAdd } from "@/lib/scanner/failure";
 import { recordScanConfirmation } from "@/lib/scanner/scan-outcome-label";
+import { collectionWriteKey, writeCollectionCards } from "@/lib/collections/collection-quantities";
+import { persistPrinting } from "@/lib/cards/persist-printing";
 
 /**
  * Resolve an external card reference to a normalized printing. If the caller
@@ -27,7 +29,7 @@ export async function POST(req: NextRequest) {
     }
     const userId = session.user.id;
 
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const cardId: string | undefined = body?.cardId;
     // Optional — lets us skip straight to the right source instead of probing.
     const game: string | undefined = typeof body?.game === "string" ? body.game : undefined;
@@ -36,22 +38,14 @@ export async function POST(req: NextRequest) {
     // or anywhere else that isn't a scan review screen.
     const scanId: string | undefined = typeof body?.scanId === "string" ? body.scanId : undefined;
 
-    if (!cardId) {
+    if (typeof cardId !== "string" || !cardId || cardId.length > 128 || cardId.trim() !== cardId) {
       return NextResponse.json({ success: false, message: "Card ID is required" }, { status: 400 });
     }
 
-    // 1. Get or create primary collection
-    let collection = await prisma.collection.findFirst({
-      where: { userId },
-    });
-
-    if (!collection) {
-      collection = await prisma.collection.create({
-        data: {
-          userId,
-          name: "My Core Collection",
-        },
-      });
+    const header = req.headers.get("Idempotency-Key");
+    const key = collectionWriteKey(header);
+    if (header !== null && !key) {
+      return NextResponse.json({ success: false, message: "Invalid save identifier." }, { status: 400 });
     }
 
     // 2. Verify card exists locally OR fetch and insert from the card's own
@@ -88,73 +82,16 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, message: "Card not found in local DB or external API" }, { status: 404 });
       }
 
-      const printing = lookup.card;
-
-      card = await prisma.card.create({
-        data: {
-          externalId: printing.externalId,
-          name: printing.name,
-          game: printing.game,
-          setName: printing.setName,
-          rarity: printing.rarity,
-          imageUrl: printing.imageUrl,
-          thumbnailUrl: printing.thumbnailUrl,
-        },
-      });
-
-      // Insert prices too
-      await prisma.cardPrice.create({
-        data: {
-          cardId: card.id,
-          marketPrice: printing.price?.marketPrice ?? null,
-        },
-      });
+      card = await persistPrinting(lookup.card);
     }
 
     // Ensure we use the local DB ID for the collection entry, not the external one
-    const localCardId = card.id;
-
-    // 3. Upsert CollectionCard
-    const existingEntry = await prisma.collectionCard.findUnique({
-      where: {
-        collectionId_cardId: {
-          collectionId: collection.id,
-          cardId: localCardId,
-        },
-      },
-    });
-
-    let entry;
-    let message;
-    if (existingEntry) {
-      entry = await prisma.collectionCard.update({
-        where: { id: existingEntry.id },
-        data: { quantity: existingEntry.quantity + 1 },
-      });
-      message = "Card quantity updated";
-    } else {
-      entry = await prisma.collectionCard.create({
-        data: {
-          collectionId: collection.id,
-          cardId: localCardId,
-          quantity: 1,
-        },
-      });
-      message = "Card added to collection";
+    const write = await writeCollectionCards(userId, "single", new Map([[card.id, 1]]), key);
+    if (write.status === "missing") {
+      return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
     }
-
-    // Archive delta (Phase 5 · Batch 2): the new archive totals, so the client
-    // can show what this add changed. Failure-safe — totals are additive info
-    // and must never fail the add itself.
-    let archive = null;
-    try {
-      const agg = await prisma.collectionCard.aggregate({
-        where: { collectionId: collection.id },
-        _sum: { quantity: true },
-      });
-      archive = { totalCards: agg._sum.quantity ?? 0, quantity: entry.quantity };
-    } catch {
-      /* non-fatal */
+    if (write.status === "conflict") {
+      return NextResponse.json({ success: false, message: "This save already belongs to another card." }, { status: 409 });
     }
 
     // Confirmation label (Scanner V2): the collector kept what the scan
@@ -166,7 +103,7 @@ export async function POST(req: NextRequest) {
     // A locally-created Card without an externalId cannot be compared against
     // the scan's accepted printing, so there is nothing truthful to record —
     // skip rather than write a label that names no card.
-    if (scanId && card.externalId) {
+    if (!write.replay && scanId && card.externalId) {
       await recordScanConfirmation({
         scanId,
         userId,
@@ -175,7 +112,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ success: true, data: entry, archive, message }, { status: 201 });
+    return NextResponse.json(write.response, { status: 201 });
   } catch (error) {
     console.error("Error adding card to collection:", error);
     return NextResponse.json(

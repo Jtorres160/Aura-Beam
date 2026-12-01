@@ -130,7 +130,7 @@ describe("addCardToCollection — every failure is visible and specific", () => 
     const result = await addCardToCollection({ cardId: "abc" }, impl);
 
     assert.equal(result.ok, false);
-    assert.match(result.message, /nothing was saved/i);
+    assert.match(result.message, /check your collection before retrying/i);
   });
 
   test("a 200 carrying success:false is a failure, not a success", async () => {

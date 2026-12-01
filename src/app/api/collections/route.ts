@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
+import { getOrCreatePrimaryCollection } from "@/lib/collections/collection-quantities";
 
 export async function GET() {
   try {
@@ -10,8 +11,10 @@ export async function GET() {
     }
     const userId = session.user.id;
 
-    let collection = await prisma.collection.findFirst({
-      where: { userId },
+    const primary = await getOrCreatePrimaryCollection(userId);
+    if (!primary) return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
+    const collection = await prisma.collection.findUnique({
+      where: { id: primary.id, userId },
       include: {
         cards: {
           include: {
@@ -28,29 +31,10 @@ export async function GET() {
       },
     });
 
-    // If user has no collection, create a default one
-    if (!collection) {
-      collection = await prisma.collection.create({
-        data: {
-          userId,
-          name: "My Core Collection",
-        },
-        include: {
-          cards: {
-            include: {
-              card: {
-                include: { prices: true },
-              },
-            },
-          },
-        },
-      });
-    }
-
     return NextResponse.json({
       success: true,
       data: collection,
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Error fetching collection:", error);
     return NextResponse.json(

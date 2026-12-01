@@ -10,7 +10,7 @@ export default auth((req) => {
   // scanner page itself still bounced to the login screen.
   // isDevAuthBypassEnabled() is env-only by design — no Prisma on this path.
   // To remove: delete the `||` clause.
-  const isLoggedIn = !!req.auth || isDevAuthBypassEnabled();
+  const isLoggedIn = Boolean(req.auth?.user?.id) || isDevAuthBypassEnabled();
   const isAuthPage = req.nextUrl.pathname.startsWith("/login") || req.nextUrl.pathname.startsWith("/register");
   
   const protectedRoutes = ["/dashboard", "/insights", "/collection", "/scanner", "/settings", "/watchlist", "/search", "/admin"];
