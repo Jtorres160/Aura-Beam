@@ -43,6 +43,7 @@ export function clientDsn(): string | undefined {
  * fact that an image was involved survives while the image itself does not.
  */
 const DATA_URI = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g;
+const PRICECHARTING_TOKEN = /(pricecharting\.com\/api\/product\?[^\s#"]*?[?&]t=|pricecharting\.com\/api\/product\?t=)[^&#\s"]+/gi;
 
 export function redactImageData<T>(value: T, depth = 0): T {
   // Bounded: events are arbitrary user-shaped objects, and a cycle or a very
@@ -51,7 +52,8 @@ export function redactImageData<T>(value: T, depth = 0): T {
   if (typeof value === "string") {
     // `replace` (never `test`) — a /g regex carries lastIndex across `.test()`
     // calls, which would make redaction depend on how many strings preceded it.
-    return value.replace(DATA_URI, (m) => `[image redacted: ${m.length} chars]`) as unknown as T;
+    return value.replace(DATA_URI, (m) => `[image redacted: ${m.length} chars]`)
+      .replace(PRICECHARTING_TOKEN, "$1[redacted]") as unknown as T;
   }
   if (Array.isArray(value)) {
     return value.map((v) => redactImageData(v, depth + 1)) as unknown as T;

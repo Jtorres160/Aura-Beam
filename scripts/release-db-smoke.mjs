@@ -39,6 +39,7 @@ try {
     INSERT INTO "cards" VALUES ('a-card'), ('b-card');
   `);
   await db.exec(await readFile(new URL("../docs/scanner-v2/collection-writes.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../docs/pricing/pricing-schema.sql", import.meta.url), "utf8"));
   await socket.start();
   prisma = new PrismaClient({
     datasources: { db: { url: `postgresql://postgres:fixture-only@127.0.0.1:${port}/postgres?sslmode=disable&connection_limit=1` } },

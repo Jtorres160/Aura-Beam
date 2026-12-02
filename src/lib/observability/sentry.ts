@@ -19,7 +19,9 @@ import * as SentryNS from "@sentry/nextjs";
 const resolved = (
   typeof (SentryNS as { withScope?: unknown }).withScope === "function"
     ? SentryNS
-    : ((SentryNS as unknown as { default?: typeof SentryNS }).default ?? SentryNS)
+    : (Object.values(SentryNS).find((value) =>
+        value && typeof value === "object" && typeof (value as { withScope?: unknown }).withScope === "function"
+      ) ?? SentryNS)
 ) as typeof SentryNS;
 
 export const Sentry = resolved;

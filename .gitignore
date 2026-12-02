@@ -35,6 +35,7 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
 
 # local databases
 *.db
@@ -52,3 +53,7 @@ next-env.d.ts
 # live under src/lib/scanner/benchmark/images/ instead.
 /scratch/
 /Cards/
+/tests/real-cards/*
+!/tests/real-cards/README.md
+/output/real-card-benchmark/
+/tmp/
