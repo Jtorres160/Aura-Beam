@@ -79,20 +79,20 @@ export interface HashRegion {
  * inconsequential. Returns null if the frame isn't ready.
  */
 export function computeAverageHash(
-  video: HTMLVideoElement,
+  frame: HTMLVideoElement | HTMLCanvasElement,
   canvas: HTMLCanvasElement,
   roi?: HashRegion | null
 ): AHash | null {
-  if (!video.videoWidth || !video.videoHeight) return null;
+  if ("videoWidth" in frame ? !frame.videoWidth || !frame.videoHeight : !frame.width || !frame.height) return null;
   const S = AHASH_DIM;
-  canvas.width = S;
-  canvas.height = S;
+  if (canvas.width !== S) canvas.width = S;
+  if (canvas.height !== S) canvas.height = S;
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
   if (roi && roi.sw >= 10 && roi.sh >= 10) {
-    ctx.drawImage(video, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, S, S);
+    ctx.drawImage(frame, roi.sx, roi.sy, roi.sw, roi.sh, 0, 0, S, S);
   } else {
-    ctx.drawImage(video, 0, 0, S, S);
+    ctx.drawImage(frame, 0, 0, S, S);
   }
   const { data } = ctx.getImageData(0, 0, S, S);
 
@@ -153,10 +153,15 @@ export class SmartCaptureMachine {
 
   /** Full reset for a fresh scanning session (also clears dedup memory). */
   reset(): void {
+    this.restart();
+    this.lastHash = null;
+  }
+
+  /** Restart readiness after a preview interruption without accepting the same card. */
+  restart(): void {
     this.state = "scanning";
     this.readySince = 0;
     this.cooldownUntil = 0;
-    this.lastHash = null;
     this.lastDuplicateDistance = null;
   }
 

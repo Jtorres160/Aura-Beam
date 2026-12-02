@@ -31,7 +31,7 @@ const STALE_MS = 500;
 const CONFIRM_MS_PROBLEM = 200;
 const CONFIRM_MS_READY = 350;
 
-type DisplayCode = GuidanceCode | "hidden";
+type DisplayCode = GuidanceCode | "hidden" | "edges";
 
 export function CaptureGuidance({ controllerRef }: Props) {
   const [display, setDisplay] = useState<Readiness | null>(null);
@@ -55,7 +55,8 @@ export function CaptureGuidance({ controllerRef }: Props) {
         readiness = null;
       } else {
         readiness = evaluateReadiness(m);
-        targetCode = readiness.code;
+        targetCode = readiness.ready && m.cardEdges ? "edges" : readiness.code;
+        if (targetCode === "edges") readiness = { ...readiness, message: "Card edges aligned" };
       }
 
       // Already showing it → cancel any pending change, nothing to do.
@@ -70,7 +71,7 @@ export function CaptureGuidance({ controllerRef }: Props) {
         candidateSince = now;
         return;
       }
-      const needed = targetCode === "ready" ? CONFIRM_MS_READY : CONFIRM_MS_PROBLEM;
+      const needed = targetCode === "ready" || targetCode === "edges" ? CONFIRM_MS_READY : CONFIRM_MS_PROBLEM;
       if (now - candidateSince < needed) return;
 
       // Commit the change (only place that re-renders).

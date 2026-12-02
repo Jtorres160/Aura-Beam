@@ -16,7 +16,7 @@
 // deliberately STRICTER here than the gate (45–232 vs 32–236): ready implies
 // gate-passable, never the reverse.
 
-import { MIN_SHARPNESS } from "./capture";
+import { GLARE_PREFERENCE_THRESHOLD, MIN_SHARPNESS } from "./capture";
 import type { LiveMetrics } from "./live-metrics";
 
 // ─── Thresholds (named + easy to tune) ────────────────────────────────────
@@ -46,7 +46,7 @@ export interface ReadinessThresholds {
 export const LIVE_THRESHOLDS: ReadinessThresholds = {
   minBrightness: 45,
   maxBrightness: 232,
-  maxGlareFraction: 0.06, // ~6% of the CARD region blown to specular white
+  maxGlareFraction: GLARE_PREFERENCE_THRESHOLD,
   // Mean |Δluma| (0–255) between consecutive ~10Hz samples of the guide-box
   // ROI. Calibrated for HANDHELD scanning, not a stationary card. On the old
   // FULL-frame measurement, sensor noise read ~1.5–4.5 and steady handheld

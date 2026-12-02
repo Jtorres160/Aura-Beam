@@ -4,8 +4,8 @@
 // and is deliberately kept out of page.tsx so the component stays thin.
 //
 // Responsibilities:
-//   1. Capture several frames and keep the SHARPEST (deterministic Laplacian
-//      variance) instead of blindly using the first frame the camera hands us.
+//   1. Capture several frames and keep the best usable one using luminance,
+//      glare and Laplacian variance.
 //   2. Gate obviously-poor frames (too dark / blown out / badly out of focus)
 //      so we never waste an OCR request on an unreadable image.
 //   3. Encode the chosen frame preserving aspect ratio, at a resolution/quality
@@ -15,6 +15,8 @@
 // OCR/decision layers downstream are untouched.
 
 import type { CaptureFailureReason } from "./capture-rejection";
+import { detectCardOutline, rectifyCardPixels, type CardOutline, type GuideBounds } from "@/lib/scanner/card-outline";
+import { computeAverageHash, type AHash } from "@/lib/scanner/smart-capture";
 
 // ─── Tunables ───────────────────────────────────────────────────────────────
 
@@ -39,6 +41,8 @@ export const AUTO_FRAME_COUNT = 3;
 /** Delay between sampled frames (ms). Long enough for the camera to hand us a
  *  genuinely new frame, short enough to be imperceptible on manual capture. */
 const FRAME_INTERVAL_MS = 55;
+export const GLARE_LUMA_THRESHOLD = 250;
+export const GLARE_PREFERENCE_THRESHOLD = 0.06;
 
 /** Sharpness/brightness are measured on a small normalized grayscale copy so
  *  the thresholds below are independent of the camera's native resolution.
@@ -115,19 +119,28 @@ export function computeCaptureRoi(p: RoiParams): CaptureRegion | null {
   const gh = guideH * (1 + 2 * pad);
 
   // … then map element space → source space.
-  let sx = (gx + cropX) / coverScale;
-  let sy = (gy + cropY) / coverScale;
-  let sw = gw / coverScale;
-  let sh = gh / coverScale;
+  const sx = Math.max(0, (gx + cropX) / coverScale);
+  const sy = Math.max(0, (gy + cropY) / coverScale);
+  const sw = Math.min(sourceW, (gx + gw + cropX) / coverScale) - sx;
+  const sh = Math.min(sourceH, (gy + gh + cropY) / coverScale) - sy;
 
-  // Clamp inside the source frame so we never sample outside it.
-  sx = Math.max(0, Math.min(sx, sourceW));
-  sy = Math.max(0, Math.min(sy, sourceH));
-  sw = Math.max(0, Math.min(sw, sourceW - sx));
-  sh = Math.max(0, Math.min(sh, sourceH - sy));
-
-  if (sw < 10 || sh < 10) return null; // degenerate → caller falls back
+  if (!(sw >= 10 && sh >= 10)) return null;
   return { sx, sy, sw, sh };
+}
+
+/** Include the last 22% of the guide plus the padding below it. */
+export function guideStripStart(roi: CaptureRegion, guide: CaptureRegion): number | undefined {
+  const top = (guide.sy + guide.sh * 0.78 - roi.sy) / roi.sh;
+  return top >= 0.5 && top <= 0.95 ? top : undefined;
+}
+
+export function normalizedGuide(roi: CaptureRegion, guide: CaptureRegion): GuideBounds {
+  return {
+    left: (guide.sx - roi.sx) / roi.sw,
+    top: (guide.sy - roi.sy) / roi.sh,
+    right: (guide.sx + guide.sw - roi.sx) / roi.sw,
+    bottom: (guide.sy + guide.sh - roi.sy) / roi.sh,
+  };
 }
 
 // Quality-gate thresholds (measured on the ANALYSIS_DIM grayscale, 0–255).
@@ -147,6 +160,8 @@ export interface QualityMetrics {
   sharpness: number;
   /** Mean luminance of the normalized grayscale frame (0–255). */
   brightness: number;
+  /** Fraction of near-white pixels, used as a glare proxy for frame preference. */
+  glare: number;
 }
 
 // The reason vocabulary lives in capture-rejection.ts so the server route that
@@ -166,7 +181,7 @@ export interface CaptureDebug {
 }
 
 export type CaptureResult =
-  | { ok: true; dataUrl: string; metrics: QualityMetrics; debug: CaptureDebug }
+  | { ok: true; dataUrl: string; metrics: QualityMetrics; debug: CaptureDebug; stripTop?: number; frameHash?: AHash | null }
   | { ok: false; reason: CaptureFailureReason; message: string };
 
 export interface CaptureOptions {
@@ -178,6 +193,10 @@ export interface CaptureOptions {
   quality?: number;
   /** Crop rectangle in source pixels. When omitted, the full frame is used. */
   roi?: CaptureRegion;
+  guide?: CaptureRegion;
+  hashCanvas?: HTMLCanvasElement;
+  rectify?: boolean;
+  signal?: AbortSignal;
 }
 
 // ─── Frame drawing ──────────────────────────────────────────────────────────
@@ -221,8 +240,10 @@ function drawFrame(
     }
   }
 
-  canvas.width = Math.max(1, Math.round(w));
-  canvas.height = Math.max(1, Math.round(h));
+  const width = Math.max(1, Math.round(w));
+  const height = Math.max(1, Math.round(h));
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext("2d");
   if (!ctx) return false;
   ctx.drawImage(video, srcX, srcY, srcW, srcH, 0, 0, canvas.width, canvas.height);
@@ -234,7 +255,8 @@ function drawFrame(
 /** Downscale the canvas to a small grayscale buffer for cheap, resolution-
  *  independent analysis. Returns the grayscale plane plus its dimensions. */
 function toAnalysisGray(
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  small: HTMLCanvasElement,
 ): { gray: Float32Array; w: number; h: number } | null {
   const srcW = canvas.width;
   const srcH = canvas.height;
@@ -252,10 +274,9 @@ function toAnalysisGray(
     }
   }
 
-  const small = document.createElement("canvas");
-  small.width = w;
-  small.height = h;
-  const ctx = small.getContext("2d");
+  if (small.width !== w) small.width = w;
+  if (small.height !== h) small.height = h;
+  const ctx = small.getContext("2d", { willReadFrequently: true });
   if (!ctx) return null;
   ctx.drawImage(canvas, 0, 0, w, h);
 
@@ -299,21 +320,38 @@ export function laplacianVariance(gray: Float32Array, w: number, h: number): num
   return sumSq / n - mean * mean;
 }
 
-function meanBrightness(gray: Float32Array): number {
+export function measureCaptureQuality(gray: Float32Array, w: number, h: number): QualityMetrics {
   let sum = 0;
-  for (let i = 0; i < gray.length; i++) sum += gray[i];
-  return gray.length ? sum / gray.length : 0;
-}
-
-/** Compute sharpness + brightness for the frame currently on `canvas`. */
-export function computeMetrics(canvas: HTMLCanvasElement): QualityMetrics | null {
-  const analysis = toAnalysisGray(canvas);
-  if (!analysis) return null;
-  const { gray, w, h } = analysis;
+  let clipped = 0;
+  for (const luma of gray) {
+    sum += luma;
+    if (luma >= GLARE_LUMA_THRESHOLD) clipped++;
+  }
   return {
     sharpness: laplacianVariance(gray, w, h),
-    brightness: meanBrightness(gray),
+    brightness: gray.length ? sum / gray.length : 0,
+    glare: gray.length ? clipped / gray.length : 0,
   };
+}
+
+function rectifyCanvas(canvas: HTMLCanvasElement, outline: CardOutline): HTMLCanvasElement | null {
+  try {
+    const ctx = canvas.getContext("2d");
+    const { width, height } = canvas;
+    if (!ctx) return null;
+    const source = ctx.getImageData(0, 0, width, height);
+    const output = document.createElement("canvas");
+    output.height = Math.min(1152, Math.round(height * 0.72));
+    output.width = Math.round(output.height * 63 / 88);
+    const outputCtx = output.getContext("2d");
+    if (!outputCtx || !output.width || !output.height) return null;
+    const pixels = outputCtx.createImageData(output.width, output.height);
+    if (!rectifyCardPixels(source.data, width, height, outline, pixels.data, output.width, output.height)) return null;
+    outputCtx.putImageData(pixels, 0, 0);
+    return output;
+  } catch {
+    return null;
+  }
 }
 
 // ─── Quality gate ───────────────────────────────────────────────────────────
@@ -350,72 +388,109 @@ export function assessQuality(
   return null;
 }
 
+/** Prefer usable frames, then frames with less clipping, then sharper frames.
+ * Near-white artwork can trip the glare proxy, so clipping alone is advisory. */
+export function preferCaptureFrame(next: QualityMetrics, current: QualityMetrics): boolean {
+  const nextUsable = assessQuality(next) === null;
+  const currentUsable = assessQuality(current) === null;
+  if (nextUsable !== currentUsable) return nextUsable;
+
+  if (nextUsable) {
+    const nextClipped = next.glare > GLARE_PREFERENCE_THRESHOLD;
+    const currentClipped = current.glare > GLARE_PREFERENCE_THRESHOLD;
+    if (nextClipped !== currentClipped) return !nextClipped;
+  }
+
+  return next.sharpness > current.sharpness;
+}
+
 // ─── Capture orchestration ──────────────────────────────────────────────────
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const NOT_READY = {
+  ok: false,
+  reason: "not-ready",
+  message: "Camera is not ready. Wait a moment and try again.",
+} as const;
 
 /**
- * Sample several frames, keep the sharpest, gate it for quality, and encode it.
- *
- * The sharpest frame is chosen by Laplacian variance so hand-shake / motion
- * blur on any single frame is discarded. The winning frame is then re-drawn at
- * full capture resolution and JPEG-encoded for upload.
+ * Sample distinct camera frames within a bounded burst and encode the best
+ * usable frame once. Keep the pixels that were actually measured.
  */
 export async function captureSharpestFrame(
   video: HTMLVideoElement | null,
   canvas: HTMLCanvasElement | null,
   opts: CaptureOptions = {}
 ): Promise<CaptureResult> {
-  if (!video || !canvas) {
-    return { ok: false, reason: "not-ready", message: "Camera is not ready. Please wait a moment and try again." };
-  }
+  if (!video || !canvas || opts.signal?.aborted) return NOT_READY;
 
   const frameCount = Math.max(1, opts.frameCount ?? MANUAL_FRAME_COUNT);
   const maxDim = opts.maxDim ?? CAPTURE_MAX_DIM;
   const quality = opts.quality ?? CAPTURE_JPEG_QUALITY;
   const roi = opts.roi;
+  const guide = roi && opts.guide ? normalizedGuide(roi, opts.guide) : null;
+  const sourceW = video.videoWidth;
+  const sourceH = video.videoHeight;
+  const analysisCanvas = document.createElement("canvas");
+  let lastSample = -1;
+  let frameVersion = 0;
+  let frameCallback: number | undefined;
+  const noteFrame: VideoFrameRequestCallback = (_now, metadata) => {
+    frameVersion = metadata.presentedFrames;
+    frameCallback = video.requestVideoFrameCallback(noteFrame);
+  };
+  if (typeof video.requestVideoFrameCallback === "function") {
+    frameCallback = video.requestVideoFrameCallback(noteFrame);
+  }
 
   // For each sampled frame, measure sharpness and, if it's the best so far,
   // copy its PIXELS to a holding canvas (a cheap blit — the expensive JPEG
   // encode happens exactly once, after the quality gate). The copy is needed
   // because the next, possibly blurrier frame overwrites the working canvas.
-  let best: { metrics: QualityMetrics; canvas: HTMLCanvasElement } | null = null;
+  let best: { metrics: QualityMetrics; canvas: HTMLCanvasElement; outline: CardOutline | null } | null = null;
 
-  for (let i = 0; i < frameCount; i++) {
-    if (i > 0) await wait(FRAME_INTERVAL_MS);
-    if (!drawFrame(video, canvas, maxDim, roi)) continue;
-    const metrics = computeMetrics(canvas);
-    if (!metrics) continue;
-    if (!best || metrics.sharpness > best.metrics.sharpness) {
-      const holder: HTMLCanvasElement = best ? best.canvas : document.createElement("canvas");
-      holder.width = canvas.width;
-      holder.height = canvas.height;
-      const ctx = holder.getContext("2d");
-      if (!ctx) continue;
-      ctx.drawImage(canvas, 0, 0);
-      best = { metrics, canvas: holder };
+  try {
+    for (let i = 0; i < frameCount; i++) {
+      if (i > 0) await wait(FRAME_INTERVAL_MS);
+      if (opts.signal?.aborted || document.hidden) return NOT_READY;
+      if (video.videoWidth !== sourceW || video.videoHeight !== sourceH) return NOT_READY;
+      const sample = frameCallback === undefined ? video.currentTime : frameVersion;
+      if (video.readyState < 2 || video.paused || sample === lastSample) continue;
+      lastSample = sample;
+      if (!drawFrame(video, canvas, maxDim, roi)) continue;
+      const analysis = toAnalysisGray(canvas, analysisCanvas);
+      if (!analysis) continue;
+      const { gray, w, h } = analysis;
+      const metrics = measureCaptureQuality(gray, w, h);
+      if (!best || preferCaptureFrame(metrics, best.metrics)) {
+        const holder: HTMLCanvasElement = best ? best.canvas : document.createElement("canvas");
+        if (holder.width !== canvas.width) holder.width = canvas.width;
+        if (holder.height !== canvas.height) holder.height = canvas.height;
+        const ctx = holder.getContext("2d");
+        if (!ctx) continue;
+        ctx.drawImage(canvas, 0, 0);
+        best = { metrics, canvas: holder, outline: opts.rectify && guide ? detectCardOutline(gray, w, h, guide) : null };
+      }
     }
+
+    if (!best) return NOT_READY;
+
+    const failure = assessQuality(best.metrics);
+    if (failure) return { ok: false, ...failure };
+
+    const frameHash = opts.hashCanvas ? computeAverageHash(best.canvas, opts.hashCanvas) : undefined;
+    const corrected = best.outline ? rectifyCanvas(best.canvas, best.outline) : null;
+    const encoded = corrected ?? best.canvas;
+    const dataUrl = encoded.toDataURL("image/jpeg", quality);
+    if (!dataUrl.startsWith("data:image/jpeg;base64,")) return NOT_READY;
+    return {
+      ok: true, dataUrl, metrics: best.metrics, frameHash,
+      stripTop: corrected ? 0.78 : roi && opts.guide ? guideStripStart(roi, opts.guide) : undefined,
+      debug: { sourceW, sourceH, roi: roi ?? null, encodedW: encoded.width, encodedH: encoded.height },
+    };
+  } catch {
+    return NOT_READY;
+  } finally {
+    if (frameCallback !== undefined) video.cancelVideoFrameCallback(frameCallback);
   }
-
-  if (!best) {
-    return { ok: false, reason: "not-ready", message: "Camera is not ready. Please wait a moment and try again." };
-  }
-
-  const failure = assessQuality(best.metrics);
-  if (failure) return { ok: false, reason: failure.reason, message: failure.message };
-
-  const debug: CaptureDebug = {
-    sourceW: video.videoWidth,
-    sourceH: video.videoHeight,
-    roi: roi ?? null,
-    encodedW: best.canvas.width,
-    encodedH: best.canvas.height,
-  };
-
-  return {
-    ok: true,
-    dataUrl: best.canvas.toDataURL("image/jpeg", quality),
-    metrics: best.metrics,
-    debug,
-  };
 }

@@ -20,7 +20,8 @@
 //
 // This module does NOT touch OCR, capture encoding, or scan behavior.
 
-import { ANALYSIS_DIM, laplacianVariance, type CaptureRegion } from "./capture";
+import { ANALYSIS_DIM, GLARE_LUMA_THRESHOLD, laplacianVariance, normalizedGuide, type CaptureRegion } from "./capture";
+import { detectCardOutline } from "@/lib/scanner/card-outline";
 
 // ─── Tunables ─────────────────────────────────────────────────────────────
 
@@ -35,7 +36,6 @@ export const LIVE_TARGET_HZ = 10;
 
 /** Luma (0–255) at/above which a pixel counts as specular/glare. Reported as a
  *  fraction of the frame; consumers decide what fraction is "too much". */
-export const GLARE_LUMA_THRESHOLD = 250;
 
 /** Reported motion value for the first sample after start/resume, when there is
  *  no previous frame to diff against. Max on the 0–255 scale so downstream
@@ -45,6 +45,7 @@ const MOTION_UNKNOWN = 255;
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 export interface LiveMetrics {
+  cardEdges?: boolean;
   /** Laplacian variance of the grayscale frame. Higher = sharper. Scale is tied
    *  to LIVE_ANALYSIS_DIM — do not compare against the capture gate's value. */
   sharpness: number;
@@ -94,6 +95,9 @@ export class LiveMetricsController {
   /** Supplies the source-pixel region to analyse (the guide-box card area).
    *  null/undefined result → full frame, matching capture's ROI fallback. */
   private getRoi: (() => CaptureRegion | null) | null = null;
+  private getGuide: (() => CaptureRegion | null) | null = null;
+  private lastEdgeCheckAt = 0;
+  private cardEdges = false;
   private running = false;
   private rafId = 0;
   private lastSampleAt = 0;
@@ -114,11 +118,12 @@ export class LiveMetricsController {
    *  this safely re-binds after a camera restart with a new <video> element.
    *  `getRoi` (Phase 5.2.5) scopes analysis to the guide-box card region so
    *  readiness judges the same pixels the capture gate will. */
-  start(video: HTMLVideoElement, getRoi?: () => CaptureRegion | null): void {
+  start(video: HTMLVideoElement, getRoi?: () => CaptureRegion | null, getGuide?: () => CaptureRegion | null): void {
     if (typeof window === "undefined") return; // SSR / non-DOM guard
     this.stop();
     this.video = video;
     this.getRoi = getRoi ?? null;
+    this.getGuide = getGuide ?? null;
     this.running = true;
     this.hasPrev = false; // fresh motion baseline
     this.lastSampleAt = 0;
@@ -139,7 +144,11 @@ export class LiveMetricsController {
     }
     this.video = null;
     this.getRoi = null;
+    this.getGuide = null;
+    this.lastEdgeCheckAt = 0;
+    this.cardEdges = false;
     this.hasPrev = false;
+    this.latest = null;
   }
 
   // rAF already halts in background tabs; this makes the pause explicit and,
@@ -147,6 +156,9 @@ export class LiveMetricsController {
   private onVisibility = (): void => {
     if (!this.running) return;
     if (document.hidden) {
+      this.latest = null;
+      this.cardEdges = false;
+      this.lastEdgeCheckAt = 0;
       if (this.rafId) {
         cancelAnimationFrame(this.rafId);
         this.rafId = 0;
@@ -259,7 +271,12 @@ export class LiveMetricsController {
     prev.set(gray); // reuse buffer — no allocation
     this.hasPrev = true;
 
-    const metrics: LiveMetrics = { sharpness, brightness, glare, motion, at: now };
+    if (this.getGuide && now - this.lastEdgeCheckAt >= 300) {
+      const guide = this.getGuide();
+      this.cardEdges = Boolean(roi && guide && detectCardOutline(gray, w, h, normalizedGuide(roi, guide)));
+      this.lastEdgeCheckAt = now;
+    }
+    const metrics: LiveMetrics = { sharpness, brightness, glare, motion, at: now, cardEdges: this.cardEdges };
     this.latest = metrics;
     this.onSample?.(metrics);
   }

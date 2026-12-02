@@ -8,9 +8,7 @@
 // M3-A validated against 29 real cards spanning WOTC-1999→2024 + secret rares
 // (docs/scanner-v2/m3-harness/download_crop.js): the bottom 14% of the card,
 // full width, contained the relevant text on every card in that sample. The
-// client already crops to the guide-box ROI before upload (ROI_CAPTURE_PAD in
-// capture.ts), so the image arriving here is already roughly card-shaped — the
-// 14% band lands on the real bottom border, not on background.
+// client sends the guide-derived start when its capture includes padding.
 //
 // SAFETY: this is a best-effort optimization, never a new failure mode. If the
 // input is not a data URI, or sharp can't decode it, or the dimensions are
@@ -32,7 +30,7 @@ export const STRIP_BAND_FRACTION = 0.14;
  * classical OCR in the M3-A harness but only hurts a vision model, which wants
  * the real pixels.
  */
-export async function cropBottomStrip(imageDataUri: string): Promise<string> {
+export async function cropBottomStrip(imageDataUri: string, stripTop = 1 - STRIP_BAND_FRACTION): Promise<string> {
   try {
     // Only data URIs are croppable here; an http(s) URL would need a fetch we
     // deliberately don't do. Anything else falls straight through unchanged.
@@ -44,10 +42,10 @@ export async function cropBottomStrip(imageDataUri: string): Promise<string> {
     if (buffer.length === 0) return imageDataUri;
 
     const image = sharp(buffer, { failOn: "none" });
-    const { width, height } = await image.metadata();
-    if (!width || !height || height < 10) return imageDataUri;
+    const { width, height, orientation } = await image.metadata();
+    if (!width || !height || height < 10 || (orientation && orientation !== 1)) return imageDataUri;
 
-    const top = Math.round(height * (1 - STRIP_BAND_FRACTION));
+    const top = Math.round(height * stripTop);
     const bandHeight = height - top;
     // Defensive: a band must be a positive, sane slice inside the image.
     if (bandHeight < 1 || top < 0 || top + bandHeight > height) return imageDataUri;
