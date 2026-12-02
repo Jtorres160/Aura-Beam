@@ -89,9 +89,9 @@ export default function NotificationsPage() {
           <div className="w-20 h-20 rounded-full bg-blue-500/10 flex items-center justify-center mb-6">
             <Bell className="h-8 w-8 text-blue-500/50" />
           </div>
-          <h2 className="text-xl font-semibold mb-2">You're all caught up!</h2>
+          <h2 className="text-xl font-semibold mb-2">You&apos;re all caught up!</h2>
           <p className="text-muted-foreground mb-8 max-w-sm">
-            We'll notify you here when your tracked cards hit your target prices.
+            We&apos;ll notify you here when your tracked cards hit your target prices.
           </p>
         </motion.div>
       )}

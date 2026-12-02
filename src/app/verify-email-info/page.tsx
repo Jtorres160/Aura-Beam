@@ -48,7 +48,7 @@ function VerifyEmailContent() {
           <h1 className="text-2xl font-bold mb-2">Check your inbox</h1>
           
           <p className="text-muted-foreground mb-8">
-            We've sent a verification link to<br/>
+            We&apos;ve sent a verification link to<br/>
             <span className="font-semibold text-foreground">{email || "your email address"}</span>.<br/>
             Please check your email to activate your account.
           </p>
