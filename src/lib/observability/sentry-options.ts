@@ -48,7 +48,7 @@ const PRICECHARTING_TOKEN = /(pricecharting\.com\/api\/product\?[^\s#"]*?[?&]t=|
 export function redactImageData<T>(value: T, depth = 0): T {
   // Bounded: events are arbitrary user-shaped objects, and a cycle or a very
   // deep structure must not take the process down inside beforeSend.
-  if (depth > 6) return value;
+  if (depth > 6) return "[omitted: depth limit]" as T;
   if (typeof value === "string") {
     // `replace` (never `test`) — a /g regex carries lastIndex across `.test()`
     // calls, which would make redaction depend on how many strings preceded it.
