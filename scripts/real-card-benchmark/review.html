@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aura · Card review</title>
+  <link rel="stylesheet" href="/review.css">
+  <script type="module" src="/review-client.mjs"></script>
+</head>
+<body data-token="__REVIEW_TOKEN__">
+  <header class="masthead">
+    <div><span class="brand">Aura</span><h1>Card review</h1></div>
+    <div class="header-actions"><span id="counts" aria-live="polite"></span><button id="refresh" type="button">Refresh scans</button></div>
+  </header>
+  <div class="workspace">
+    <nav aria-label="Photo queue">
+      <div class="queue-controls">
+        <label for="filter">Photos</label>
+        <select id="filter"><option value="unreviewed">Needs review</option><option value="all">All photos</option><option value="reviewed">Reviewed</option><option value="failed">Scan failures</option></select>
+        <input id="search" type="search" aria-label="Find a photo by filename or card" placeholder="File or card name">
+      </div>
+      <div id="queue" class="queue"></div>
+      <details id="unsupported"><summary>Unsupported files</summary><ul id="unsupported-list"></ul></details>
+    </nav>
+    <main>
+      <p id="message" class="message" role="status" aria-live="polite"></p>
+      <section id="detail" hidden aria-label="Selected photograph">
+        <div class="detail-header">
+          <div><h2 id="filename"></h2><p id="scan-state"></p></div>
+          <div class="header-actions"><button type="button" id="prev">Previous</button><button type="button" id="next">Next</button></div>
+        </div>
+        <div class="comparisons">
+          <figure><figcaption>Original photograph</figcaption><div class="photo-box"><img id="photo" alt="Original card photo preview"><p id="photo-none" hidden>Preview unavailable</p></div><a id="download">Download original</a></figure>
+          <figure><figcaption id="prediction-label">Aura’s prediction</figcaption><div class="photo-box"><img id="artwork" alt="Catalog reference artwork"><p id="artwork-none" hidden>No catalog artwork</p></div><p id="prediction"></p></figure>
+        </div>
+        <section aria-label="Candidate matches">
+          <h3>Top candidates</h3>
+          <div id="candidates" class="candidates"></div>
+        </section>
+        <form id="label">
+          <div class="detail-header"><h3>Collector verification</h3><span id="saved-state"></span></div>
+          <p>Confirm the visible name and game. Select exact printing only when the physical printing is identifiable.</p>
+          <div class="fields">
+            <label>Card name<input name="name" autocomplete="off"></label>
+            <label>Game<select name="game"><option value="">Choose a game</option><option value="POKEMON">Pokémon</option><option value="YUGIOH">Yu-Gi-Oh!</option><option value="MTG">Magic: The Gathering</option></select></label>
+            <label>Set name<input name="set" autocomplete="off"></label>
+            <label>Set code<input name="setCode" autocomplete="off"></label>
+            <label>Collector number<input name="collectorNumber" autocomplete="off"></label>
+            <label>Provider printing ID<input name="printingId" autocomplete="off"></label>
+            <label>Blur<select name="blur"><option value="unknown">Ungraded</option><option value="clear">Clear</option><option value="mild">Mild</option><option value="moderate">Moderate</option><option value="severe">Severe</option></select></label>
+            <label>Lighting<select name="lighting"><option value="unknown">Ungraded</option><option value="normal">Normal</option><option value="low">Low light</option><option value="shadow">Shadow</option><option value="glare">Glare</option><option value="mixed">Mixed</option></select></label>
+            <label>Physical card group<input name="group" autocomplete="off"><button type="button" id="group-hint" class="quiet" hidden></button></label>
+            <label>Evaluation split<select name="split"><option value="">Unassigned</option><option value="tune">Tuning</option><option value="holdout">Held-out</option></select></label>
+          </div>
+          <label class="check"><input type="checkbox" name="printingConfirmed">I verified the exact printing</label>
+          <label>Notes<textarea name="notes" rows="2"></textarea></label>
+          <div class="buttons">
+            <button type="button" id="confirm" class="primary">Confirm prediction</button>
+            <button type="submit" id="correct">Save correction</button>
+            <button type="button" id="unreadable">Mark unreadable</button>
+            <button type="button" id="negative">Mark no card</button>
+          </div>
+        </form>
+        <details class="evidence"><summary>Scan evidence</summary><pre id="evidence"></pre></details>
+      </section>
+    </main>
+  </div>
+</body>
+</html>
