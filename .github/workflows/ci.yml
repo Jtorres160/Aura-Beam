@@ -44,6 +44,9 @@ jobs:
       - name: Isolated database smoke
         run: node --import ./test/register.mjs scripts/release-db-smoke.mjs .
 
+      - name: Rehearse migration and restore on disposable database
+        run: node scripts/release-migration-rehearsal.mjs
+
       - name: Build
         run: npm run build
         env:
