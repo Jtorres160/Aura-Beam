@@ -8,11 +8,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-test("scanner result and bulk review use formatMarketPrice instead of '$0.00' fallbacks", () => {
+test("scanner loads market pricing separately from the accepted scan result", () => {
   const source = readFileSync(new URL("../../app/(app)/scanner/page.tsx", import.meta.url), "utf8");
 
   assert.doesNotMatch(source, /prices\?\.marketPrice\?\.toFixed\(2\)\s*\|\|\s*"0\.00"/);
-  assert.match(source, /formatMarketPrice\(scanResult\.prices\?\.marketPrice\)/);
-  assert.match(source, /formatMarketPrice\(card\.prices\?\.marketPrice\)/);
-  assert.match(source, /No market data/);
+  assert.match(source, /<CardMarket key={scanResult.id} cardId={scanResult.id} game={scanResult.game} compact/);
+  assert.doesNotMatch(source, /(?:scanResult|candidate|card)\.prices?\?\.marketPrice/);
 });

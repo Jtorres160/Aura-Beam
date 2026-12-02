@@ -37,7 +37,7 @@ export function normalizeGame(raw: string | null | undefined): GameId | null {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-  return GAME_ALIASES[key] ?? null;
+  return Object.hasOwn(GAME_ALIASES, key) ? GAME_ALIASES[key] : null;
 }
 
 /** How a game is written for collectors. The UI must not spell these itself. */

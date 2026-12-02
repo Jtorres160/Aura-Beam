@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import { useSession } from "next-auth/react";
@@ -10,7 +10,9 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ViewToggle } from "@/components/ui/view-toggle";
-import { displayMarketPrice, formatMarketPrice } from "@/lib/cards/market-price";
+import { valueLabel } from "@/components/pricing/holding-valuation";
+import type { CollectionValuation } from "@/lib/pricing/valuation";
+import { ECB_RATES_URL } from "@/lib/pricing/exchange";
 import { useCardView } from "@/hooks/use-card-view";
 import { CARD_VIEW_KEYS } from "@/lib/ui/card-view";
 
@@ -28,6 +30,24 @@ export default function CollectionPage() {
   const [search, setSearch] = useState("");
   const [collection, setCollection] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [valuation, setValuation] = useState<CollectionValuation | null>(null);
+  const [usdReference, setUsdReference] = useState<{ amount: number; date: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
+
+  const loadCollection = useCallback(async (signal?: AbortSignal) => {
+    const response = await fetch("/api/collections", { signal });
+    if (!response.ok) throw new Error("Collection unavailable");
+    const json = await response.json();
+    if (signal?.aborted) return;
+    setCollection((json.data?.cards ?? []).map((entry: any) => ({
+      id: entry.id, cardId: entry.card.id, name: entry.card.name, set: entry.card.setName,
+      game: entry.card.game, rarity: entry.card.rarity, qty: entry.quantity,
+      imageUrl: entry.card.imageUrl, thumbnailUrl: entry.card.thumbnailUrl,
+    })));
+    setValuation(json.valuation ?? null);
+    setUsdReference(json.usdReference ?? null);
+  }, []);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -37,42 +57,34 @@ export default function CollectionPage() {
     }
 
     setIsLoading(true);
-    fetch(`/api/collections`)
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && json.data) {
-          // Flatten backend structure to simple UI structure
-          const mapped = json.data.cards.map((c: any) => ({
-            id: c.id,
-            cardId: c.card.id,
-            name: c.card.name,
-            set: c.card.setName,
-            // null = no market data. Kept distinct from a real figure all the
-            // way to the row; only the archive total folds it to 0, because an
-            // unknown price can't contribute anything else to a sum.
-            price: displayMarketPrice(c.card.prices?.marketPrice),
-            game: c.card.game,
-            rarity: c.card.rarity,
-            qty: c.quantity,
-            imageUrl: c.card.imageUrl,
-            thumbnailUrl: c.card.thumbnailUrl,
-          }));
-          setCollection(mapped);
-        }
-      })
-      .catch((err) => console.error("Failed to fetch collection:", err))
-      .finally(() => setIsLoading(false));
-  }, [status]);
+    const controller = new AbortController();
+    void loadCollection(controller.signal)
+      .catch(() => { if (!controller.signal.aborted) setStatusMessage("Collection temporarily unavailable."); })
+      .finally(() => { if (!controller.signal.aborted) setIsLoading(false); });
+    return () => controller.abort();
+  }, [status, loadCollection]);
 
   const filtered = collection.filter((c) =>
     c.name.toLowerCase().includes(search.toLowerCase()) ||
     c.set.toLowerCase().includes(search.toLowerCase())
   );
 
-  // An unpriced card contributes nothing to the archive total — there is no
-  // honest alternative to omitting an unknown from a sum. The per-card rows
-  // still say "no market data" so the omission is visible, not silent.
-  const totalValue = collection.reduce((sum, c) => sum + ((c.price ?? 0) * c.qty), 0);
+  async function refreshValue() {
+    setRefreshing(true);
+    setStatusMessage("");
+    try {
+      const response = await fetch("/api/collections/valuation", { method: "POST" });
+      if (!response.ok) throw new Error();
+      const { data } = await response.json();
+      await loadCollection();
+      setStatusMessage(data.updated > 0 ? `Refreshed ${data.updated} source results.` :
+        data.checked > 0 ? "No new quotes were available in this batch." : "No refreshable quotes were due.");
+    } catch {
+      setStatusMessage("Pricing refresh temporarily unavailable.");
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6">
@@ -82,8 +94,7 @@ export default function CollectionPage() {
           <div>
             <h1 className="font-serif text-3xl sm:text-4xl tracking-tight">Collection</h1>
             <p className="text-muted-foreground mt-1 text-sm">
-              <span className="font-mono">{collection.length}</span> cards · Total value{" "}
-              <span className="font-mono text-foreground">${totalValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+              <span className="font-mono">{collection.reduce((sum, card) => sum + card.qty, 0)}</span> copies · {collection.length} card entries
             </p>
           </div>
           <Link href="/search">
@@ -94,6 +105,61 @@ export default function CollectionPage() {
           </Link>
         </div>
       </motion.div>
+
+      {collection.length > 0 && (
+        <section className="space-y-4 rounded-lg border border-brass/35 bg-card p-4 sm:p-6" aria-labelledby="collection-value">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 id="collection-value" className="font-serif text-xl">Estimated collection value</h2>
+              <p className="mt-1 font-serif text-2xl tabular-nums sm:text-3xl">{valuation ? valueLabel(valuation.totals) : "Valuation unavailable"}</p>
+              {usdReference && <p className="mt-1 text-xs text-muted-foreground">
+                {valueLabel({ USD: usdReference.amount })} converted estimate · <a href={ECB_RATES_URL} className="underline underline-offset-2" target="_blank" rel="noreferrer">ECB reference rates</a> · {usdReference.date}
+              </p>}
+            </div>
+            <Button variant="outline" size="sm" onClick={refreshValue} disabled={refreshing}>
+              {refreshing ? "Refreshing…" : "Refresh prices"}
+            </Button>
+          </div>
+          {valuation && (
+            <>
+              <p className="text-sm text-muted-foreground">
+                {valuation.pricedCopies} priced copies · {valuation.missingCopies} missing across {valuation.cardsMissing} entries
+                {valuation.lastUpdated && ` · Latest contributing quote ${new Date(valuation.lastUpdated).toLocaleString()}`}
+              </p>
+              <dl className="grid gap-2 text-sm sm:grid-cols-3">
+                {[
+                  ["Ungraded", valuation.raw], ["All graded", valuation.graded], ["Independently verified graded", valuation.verifiedGraded],
+                  ...[["POKEMON", "Pokémon"], ["YUGIOH", "Yu-Gi-Oh!"], ["MTG", "Magic: The Gathering"]]
+                    .filter(([key]) => Object.hasOwn(valuation.byGame, key))
+                    .map(([key, label]) => [label, valuation.byGame[key]]),
+                ].map(([label, values]) => (
+                  <div key={label as string} className="rounded-md border border-border px-3 py-2">
+                    <dt className="text-xs text-muted-foreground">{label as string}</dt>
+                    <dd className="mt-0.5 font-medium">{valueLabel(values as Record<string, number>)}</dd>
+                  </div>
+                ))}
+              </dl>
+              {valuation.mostValuable.length > 0 && (
+                <details className="text-sm">
+                  <summary className="cursor-pointer font-medium">Most valuable cards</summary>
+                  {valuation.mostValuable.map(({ currency, cards }) => (
+                    <ol key={currency} className="mt-2 divide-y divide-border">
+                      {cards.map((card) => (
+                        <li key={card.id} className="flex justify-between gap-2 py-1.5">
+                          <Link href={`/cards/${card.cardId}`} className="underline underline-offset-2">{card.name}</Link>
+                          <span className="font-mono text-xs">{valueLabel({ [currency]: card.amount })}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  ))}
+                </details>
+              )}
+              <p className="text-xs text-muted-foreground">Estimates reflect available market data. Actual resale proceeds vary.</p>
+            </>
+          )}
+        </section>
+      )}
+      {statusMessage && <p role="status" className="text-sm text-muted-foreground">{statusMessage}</p>}
 
       {/* Tabs */}
       <Tabs defaultValue="all" className="w-full">
@@ -177,7 +243,7 @@ export default function CollectionPage() {
                       <p className="text-xs text-muted-foreground truncate">{card.set}</p>
                       <div className="flex items-baseline justify-between mt-1">
                         <span className="font-mono text-sm">
-                          {formatMarketPrice(card.price) ?? <span className="text-xs text-muted-foreground">No market data</span>}
+                          {valueLabel(valuation?.entries[card.id]?.values)}
                         </span>
                         <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">{card.game}</span>
                       </div>
@@ -214,7 +280,7 @@ export default function CollectionPage() {
                     </span>
                     <div className="text-right shrink-0">
                       <p className="font-mono text-sm whitespace-nowrap">
-                        {formatMarketPrice(card.price) ?? <span className="text-xs text-muted-foreground">No market data</span>}
+                        {valueLabel(valuation?.entries[card.id]?.values)}
                       </p>
                       <p className="font-mono text-[10px] text-muted-foreground">×{card.qty}</p>
                     </div>

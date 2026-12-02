@@ -2,6 +2,9 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { startOfUtcDay } from "@/lib/rate-limit";
+import { getCollectionValuation } from "@/lib/pricing/collection";
+import { historySeries, snapshotChanges } from "@/lib/pricing/analytics";
+import { DAY, priceIdentity, variantLabel, type MarketQuote } from "@/lib/pricing/model";
 
 export async function GET() {
   try {
@@ -14,27 +17,22 @@ export async function GET() {
     // 1. Fetch Primary Collection Data
     const collection = await prisma.collection.findFirst({
       where: { userId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       include: {
         cards: {
           include: {
-            card: {
-              include: { prices: true },
-            },
+            card: true,
+            pricingLots: true,
           },
         },
       },
     });
 
-    let totalValue = 0;
-    let totalCards = 0;
-
-    if (collection && collection.cards) {
-      for (const cCard of collection.cards) {
-        totalCards += cCard.quantity;
-        const marketPrice = cCard.card.prices?.marketPrice || 0;
-        totalValue += marketPrice * cCard.quantity;
-      }
-    }
+    const holdings = collection?.cards ?? [];
+    const totalCards = holdings.reduce((total, holding) => total + holding.quantity, 0);
+    const valuation = await getCollectionValuation(holdings).catch(() => null);
+    const totals = valuation?.totals ?? {};
+    const totalUsd = totals.USD ?? null;
 
     // 2. Fetch Recent Scans
     // cardId != null: telemetry rows for disambiguation/not-found attempts
@@ -43,80 +41,38 @@ export async function GET() {
       where: { userId, cardId: { not: null } },
       orderBy: { createdAt: "desc" },
       take: 5,
-      include: {
-        card: {
-          include: { prices: true },
-        },
-      },
+      include: { card: true },
     });
 
     // 3. Format Recent Scans for Frontend
     const formattedScans = recentScans.map((scan) => ({
       id: scan.id,
       name: scan.card?.name || "Unknown Card",
-      set: scan.card?.setName || "Unknown Set",
+      set: scan.card?.game === "YUGIOH" ? "Set unverified" : scan.card?.setName || "Unknown Set",
       game: scan.card?.game || "Unknown",
-      price: scan.card?.prices?.marketPrice || 0,
+      cardId: scan.cardId,
       imageUrl: scan.card?.imageUrl || scan.card?.thumbnailUrl || null,
       confidence: scan.confidence ? `${scan.confidence}%` : "100%",
       createdAt: scan.createdAt,
     }));
 
-    // 4. Real Price Movers — computed ONLY from recorded PriceHistory.
-    // A card can only "move" if Aura has stored at least two price points for
-    // it (the price-update cron records these). Cards without history are not
-    // shown at all — we never invent a trend. If nothing has moved, the client
-    // renders an honest empty state.
-    let priceMovers: any[] = [];
-    if (collection && collection.cards && collection.cards.length > 0) {
-      const ownedCardIds = collection.cards.map((c) => c.card.id);
-
-      // Pull recent history for owned cards; newest first so the first two rows
-      // per card are the latest and its immediate predecessor.
-      const history = await prisma.priceHistory.findMany({
-        where: { cardId: { in: ownedCardIds }, marketPrice: { not: null } },
-        orderBy: { recordedAt: "desc" },
-        select: { cardId: true, marketPrice: true, recordedAt: true },
-      });
-
-      const latestTwoByCard = new Map<string, { marketPrice: number }[]>();
-      for (const row of history) {
-        const list = latestTwoByCard.get(row.cardId) ?? [];
-        if (list.length < 2) {
-          list.push({ marketPrice: row.marketPrice as number });
-          latestTwoByCard.set(row.cardId, list);
-        }
-      }
-
-      const cardById = new Map(collection.cards.map((c) => [c.card.id, c.card]));
-      const movers = [];
-      for (const [cardId, points] of latestTwoByCard) {
-        if (points.length < 2) continue; // needs a prior price to have moved
-        const current = points[0].marketPrice;
-        const previous = points[1].marketPrice;
-        if (!previous || previous === 0 || current === previous) continue;
-        const card = cardById.get(cardId);
-        if (!card) continue;
-
-        const changeAmt = current - previous;
-        const changePct = (changeAmt / previous) * 100;
-        const up = changeAmt > 0;
-        movers.push({
-          name: card.name,
-          game: card.game,
-          trend: up ? "up" : "down",
-          percent: `${up ? "+" : "-"}${Math.abs(changePct).toFixed(1)}%`,
-          change: `${up ? "+" : "-"}$${Math.abs(changeAmt).toFixed(2)}`,
-          _abs: Math.abs(changePct),
-        });
-      }
-
-      // Biggest absolute movers first; drop the internal sort key.
-      priceMovers = movers
-        .sort((a, b) => b._abs - a._abs)
-        .slice(0, 4)
-        .map(({ _abs, ...m }) => m);
-    }
+    const identities = [...new Set(holdings.flatMap(({ card }) => {
+      const identity = priceIdentity(card.game, card.externalId);
+      return identity ? [identity.key] : [];
+    }))];
+    const observed = valuation?.pricedCopies && identities.length ? await prisma.pricingObservation.findMany({
+      where: { identity: { in: identities }, day: { gte: new Date(Date.now() - 11 * DAY) } },
+      select: { day: true, quotes: true },
+    }).catch(() => []) : [];
+    const series = historySeries(observed.map((row) => ({ at: row.day.toISOString(), quotes: row.quotes as unknown as MarketQuote[] })));
+    const priceMovers = holdings.flatMap((holding) => (valuation?.entries[holding.id]?.lots ?? []).flatMap(({ lot, estimates }) =>
+      estimates.flatMap((quote) => {
+        const change = snapshotChanges(quote, series)[7];
+        return change ? [{ name: holding.card.name, id: holding.id, game: holding.card.game,
+          scope: `${variantLabel(quote.variant)}${lot.grader ? ` · ${lot.grader} ${lot.grade}` : ""} · ${quote.currency}`,
+          source: quote.source, change }] : [];
+      }),
+    )).sort((a, b) => Math.abs(b.change) - Math.abs(a.change)).slice(0, 4);
 
     // 5. Portfolio history — real recorded snapshots only.
     // We opportunistically record ONE snapshot of the true collection value per
@@ -131,25 +87,22 @@ export async function GET() {
 
     try {
       const todayStart = startOfUtcDay();
-      const existingToday = await prisma.portfolioSnapshot.findFirst({
-        where: { userId, recordedAt: { gte: todayStart } },
-      });
-      if (existingToday) {
-        await prisma.portfolioSnapshot.update({
-          where: { id: existingToday.id },
-          data: { totalValue, cardCount: totalCards, recordedAt: new Date() },
-        });
-      } else {
-        await prisma.portfolioSnapshot.create({
-          data: { userId, totalValue, cardCount: totalCards },
+      const pricingBasis = "printing-usd-v1";
+      if (totalUsd !== null && valuation?.missingCopies === 0 && Object.keys(totals).length === 1) {
+        const id = `${pricingBasis}:${userId}:${todayStart.toISOString().slice(0, 10)}`;
+        await prisma.portfolioSnapshot.upsert({
+          where: { id },
+          update: { totalValue: totalUsd, cardCount: totalCards, recordedAt: new Date() },
+          create: { id, userId, totalValue: totalUsd, cardCount: totalCards, pricingBasis },
         });
       }
 
       const snapshots = await prisma.portfolioSnapshot.findMany({
-        where: { userId },
-        orderBy: { recordedAt: "asc" },
+        where: { userId, pricingBasis },
+        orderBy: { recordedAt: "desc" },
         take: 90,
       });
+      snapshots.reverse();
 
       portfolioHistory = snapshots.map((s) => ({
         date: s.recordedAt.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
@@ -161,10 +114,9 @@ export async function GET() {
         portfolioStatus = "ready";
         const latest = snapshots[snapshots.length - 1];
         const weekAgoCutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-        // The oldest snapshot within the last 7 days, else the earliest we have.
-        const baseline =
-          [...snapshots].find((s) => s.recordedAt >= weekAgoCutoff) ?? snapshots[0];
-        if (baseline.id !== latest.id && baseline.totalValue > 0) {
+        const baseline = snapshots.find((s) => Math.abs(+s.recordedAt - +weekAgoCutoff) <= DAY);
+        if (baseline && baseline.id !== latest.id && baseline.totalValue > 0 &&
+          Date.now() - +latest.recordedAt <= DAY && valuation?.missingCopies === 0) {
           const amount = latest.totalValue - baseline.totalValue;
           weeklyChange = {
             amount: parseFloat(amount.toFixed(2)),
@@ -185,7 +137,9 @@ export async function GET() {
       success: true,
       data: {
         stats: {
-          collectionValue: totalValue,
+          collectionValue: totalUsd,
+          totals,
+          missingCopies: valuation?.missingCopies ?? totalCards,
           cardsOwned: totalCards,
         },
         recentScans: formattedScans,

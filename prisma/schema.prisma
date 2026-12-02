@@ -179,15 +179,106 @@ model CollectionCard {
   cardId       String
   quantity     Int      @default(1)
   condition    String?  // NM, LP, MP, HP, DMG
+  pricingRevision Int @default(0)
   notes        String?
   addedAt      DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
   collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
   card       Card       @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  pricingLots CollectionPricingLot[]
 
   @@unique([collectionId, cardId])
   @@map("collection_cards")
+}
+
+model CollectionPricingLot {
+  id               String @id @default(cuid())
+  collectionCardId String
+  quantity         Int
+  variant          String
+  condition        String?
+  grader           String?
+  grade            String?
+  certification    String?
+  verifiedAt       DateTime?
+  verificationEvidence String?
+
+  holding CollectionCard @relation(fields: [collectionCardId], references: [id], onDelete: Cascade)
+
+  @@index([collectionCardId])
+  @@map("collection_pricing_lots")
+}
+
+model PricingProduct {
+  provider       String
+  identity       String
+  productId      String
+  variant        String
+  productName    String
+  productSet     String
+  providerPrinting String @default("")
+  language       String
+  evidence       String
+
+  @@id([provider, identity, variant])
+  @@unique([provider, productId, providerPrinting])
+  @@map("pricing_products")
+}
+
+model PricingCache {
+  key         String    @id
+  identity    String
+  checkedAt   DateTime?
+  refreshAt   DateTime
+  lease       String?
+  data        Json?
+
+  @@index([identity])
+  @@index([refreshAt])
+  @@map("pricing_cache")
+}
+
+model PricingObservation {
+  cacheKey    String
+  identity    String
+  day         DateTime @db.Date
+  observedAt  DateTime
+  quotes      Json
+
+  @@id([cacheKey, day])
+  @@index([identity, day])
+  @@map("pricing_observations")
+}
+
+model PricingProviderBudget {
+  provider      String @id
+  day           DateTime @db.Date
+  attempts      Int
+  usedUnits     Int
+  nextAttemptAt DateTime
+
+  @@map("pricing_provider_budgets")
+}
+
+model PricingSale {
+  source      String
+  saleId      String
+  identity    String
+  variant     String
+  language    String
+  condition   String?
+  grader      String?
+  grade       String?
+  currency    String
+  amount      Decimal @db.Decimal(18, 4)
+  soldAt      DateTime
+  importedAt  DateTime @default(now())
+  evidence    String
+
+  @@id([source, saleId])
+  @@index([identity, soldAt])
+  @@map("pricing_sales")
 }
 
 model CollectionWrite {
@@ -461,6 +552,7 @@ model PortfolioSnapshot {
   totalValue Float    @default(0)
   cardCount  Int      @default(0)
   recordedAt DateTime @default(now())
+  pricingBasis String @default("legacy")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 

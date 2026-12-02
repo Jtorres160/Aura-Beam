@@ -1,24 +1,16 @@
 "use client";
 
-// ─── Catalog entry — the card detail page ───────────────────────────────────
-// Everything on this screen is a field Aura actually stores or a figure it
-// actually recorded. Deliberately ABSENT, because there is no data source
-// behind them: other listings, seller counts, listed medians, volatility
-// grades, "as low as" figures, and the rules-text block (ability / attack /
-// HP / weakness / retreat cost) — the schema has no columns for any of it.
-// Adding that block is a future ticket: it needs new Card fields plus a
-// re-import to backfill from the Pokémon API's card object.
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowLeft, Sparkles, Heart, Check, Loader2, Library, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useSession } from "next-auth/react";
-import { formatMarketPrice } from "@/lib/cards/market-price";
 import { addCardToCollection } from "@/lib/collections/add-to-collection";
-import { PriceHistoryChart, type PriceHistoryPoint } from "./price-history-chart";
+import { CardMarket } from "@/components/pricing/card-market";
+import { HoldingEditor, HoldingValuation, valueLabel, type HoldingRecord } from "@/components/pricing/holding-valuation";
+import type { LineValuation } from "@/lib/pricing/valuation";
 
 /** One row of the specification block. Rendered only when the field has a
  *  value — an empty row would imply we looked and found nothing, when in fact
@@ -46,9 +38,27 @@ export default function CardDetailsPage() {
   const [inWatchlist, setInWatchlist] = useState(false);
   const [addingToCollection, setAddingToCollection] = useState(false);
   const [inCollection, setInCollection] = useState(false);
+  const [holding, setHolding] = useState<{ record: HoldingRecord; line?: LineValuation } | null>(null);
+  const [editingHolding, setEditingHolding] = useState(false);
   /** Why the last action on this screen didn't happen. Null when nothing has
    *  failed. A click must always produce either a state change or one of these. */
   const [actionError, setActionError] = useState<string | null>(null);
+  const id = typeof params.id === "string" ? params.id : "";
+  const userId = session?.user?.id;
+
+  const reloadHolding = useCallback(async (signal?: AbortSignal) => {
+    if (!id || !userId) return;
+    const response = await fetch(`/api/collections?card=${encodeURIComponent(id)}`, { signal });
+    if (!response.ok) throw new Error("Could not load holding.");
+    const json = await response.json();
+    const record = json.data?.cards?.[0];
+    if (signal?.aborted) return;
+    setInCollection(Boolean(record));
+    setHolding(record ? { record: { ...record, game: record.card.game }, line: json.valuation?.entries?.[record.id] } : null);
+  }, [id, userId]);
+  const refreshHolding = useCallback(() => {
+    void reloadHolding().catch(() => { /* The pricing panel has its own state. */ });
+  }, [reloadHolding]);
 
   useEffect(() => {
     if (!params.id) return;
@@ -75,16 +85,14 @@ export default function CardDetailsPage() {
           }
         });
 
-      // Check Collection
-      fetch(`/api/collections`)
-        .then(res => res.json())
-        .then(json => {
-          if (json.success && json.data) {
-            setInCollection(json.data.cards.some((c: any) => c.cardId === params.id || c.card?.externalId === params.id));
-          }
-        });
     }
   }, [params.id, session]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void reloadHolding(controller.signal).catch(() => { /* The card can render without a collection. */ });
+    return () => controller.abort();
+  }, [reloadHolding]);
 
   /**
    * Why a click can't proceed yet, or null if it can.
@@ -148,7 +156,10 @@ export default function CardDetailsPage() {
     });
 
     // "In Collection" is only ever shown for an add the server confirmed.
-    if (result.ok) setInCollection(true);
+    if (result.ok) {
+      setInCollection(true);
+      void reloadHolding().catch(() => setActionError("Card saved. Ownership details will load when you revisit this page."));
+    }
     else setActionError(result.message);
     setAddingToCollection(false);
   };
@@ -172,14 +183,10 @@ export default function CardDetailsPage() {
     );
   }
 
-  const prices = card.prices || {};
-  const marketPrice = formatMarketPrice(prices.marketPrice);
-  const history: PriceHistoryPoint[] = Array.isArray(card.priceHistory) ? card.priceHistory : [];
   const rarity = card.rarity?.replace(/_/g, " ");
   // Card.types / Card.subtypes are stored as comma-joined strings.
   const readList = (raw?: string | null) =>
     raw?.split(",").map((s) => s.trim()).filter(Boolean).join(" · ") || null;
-  const lastUpdated = prices.lastUpdated ? new Date(prices.lastUpdated) : null;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-5xl mx-auto">
@@ -268,52 +275,25 @@ export default function CardDetailsPage() {
           {/* Foil rule — the screen's single foil moment */}
           <div className="foil-edge h-px w-24 my-6" />
 
-          {/* Market Value.
-              Our price sources return a single market value per printing;
-              low/mid/high tiers aren't captured, so showing them would only
-              repeat the market figure four times and imply a precision we don't
-              have. One truthful number — or an honest absence.
-
-              "No market data" also covers rows stored as 0 before prices became
-              nullable; see lib/cards/market-price.ts for why that is a
-              disclosed convention rather than a guess. */}
-          <section className="mb-8">
-            <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground mb-4">
-              Market value
-            </h2>
-            <div className="rounded-lg border border-brass/40 bg-card p-6">
-              {marketPrice ? (
-                <>
-                  <p className="font-serif text-5xl leading-none tracking-tight tabular-nums">
-                    {marketPrice}
-                  </p>
-                  <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                    {lastUpdated
-                      ? `Last refreshed ${lastUpdated.toLocaleDateString()}`
-                      : "Quoted live from the card database"}
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="font-serif text-2xl leading-none tracking-tight text-muted-foreground">
-                    No market data
-                  </p>
-                  <p className="mt-3 text-sm text-muted-foreground">
-                    No price source has quoted this printing. Aura shows nothing rather
-                    than a figure it cannot support.
-                  </p>
-                </>
-              )}
-            </div>
-          </section>
-
-          {/* Recorded price history */}
-          <section className="mb-8">
-            <h2 className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground mb-4">
-              Recorded history
-            </h2>
-            <PriceHistoryChart points={history} />
-          </section>
+          <div className="mb-6">
+            <CardMarket key={card.id} cardId={card.id} game={card.game} onLoaded={refreshHolding} localFixture={card.name.startsWith("LOCAL FIXTURE ·")} />
+          </div>
+          {userId && holding && (
+            <section className="mb-6 space-y-3 rounded-lg border border-border bg-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-serif text-xl">Collection value</h2>
+                  <p className="text-sm text-muted-foreground">{holding.record.quantity} owned · {valueLabel(holding.line?.values)}</p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => setEditingHolding((editing) => !editing)}>
+                  {editingHolding ? "Close editor" : "Edit holdings"}
+                </Button>
+              </div>
+              {holding.line && <HoldingValuation line={holding.line} />}
+              {editingHolding && <HoldingEditor key={`${holding.record.id}:${holding.record.pricingRevision}:${holding.record.quantity}`}
+                holding={holding.record} onSaved={async () => { await reloadHolding(); setEditingHolding(false); }} />}
+            </section>
+          )}
 
           {/* Actions */}
           <div className="mt-auto pt-6 border-t border-border">

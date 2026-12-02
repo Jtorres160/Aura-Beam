@@ -10,6 +10,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { PortfolioChart } from "@/components/charts/portfolio-chart";
+import { valueLabel } from "@/components/pricing/holding-valuation";
 
 function timeAgo(dateString: string) {
   const diff = Date.now() - new Date(dateString).getTime();
@@ -57,7 +58,7 @@ export default function InsightsPage() {
     );
   }
 
-  const stats = dashboardData?.stats || { collectionValue: 0, cardsOwned: 0 };
+  const stats = dashboardData?.stats || { totals: {}, cardsOwned: 0, missingCopies: 0 };
   const recentScans = dashboardData?.recentScans || [];
   const priceMovers = dashboardData?.priceMovers || [];
   const portfolioStatus = dashboardData?.portfolioStatus || "building";
@@ -69,14 +70,15 @@ export default function InsightsPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <p className="text-xs font-mono uppercase tracking-widest text-muted-foreground">
-            Collection value
+            Estimated collection value
           </p>
           <p className="font-heading text-4xl sm:text-5xl mt-2 tabular-nums">
-            ${stats.collectionValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {valueLabel(stats.totals)}
           </p>
           <div className="flex items-center gap-3 mt-2">
             <p className="text-sm text-muted-foreground">
               {stats.cardsOwned.toLocaleString()} {stats.cardsOwned === 1 ? "card" : "cards"} in your collection
+              {stats.missingCopies > 0 && ` · ${stats.missingCopies} unpriced`}
             </p>
             {weeklyChange && (
               <span
@@ -107,7 +109,7 @@ export default function InsightsPage() {
       {/* Portfolio chart — real recorded snapshots only */}
       <Card>
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">Value over time</CardTitle>
+          <CardTitle className="text-base">Recorded collection value · USD</CardTitle>
         </CardHeader>
         <CardContent className="pb-4">
           <PortfolioChart
@@ -151,12 +153,11 @@ export default function InsightsPage() {
                         )}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium truncate">{scan.name}</p>
+                        <Link className="block truncate text-sm font-medium" href={`/cards/${scan.cardId}`}>{scan.name}</Link>
                         <p className="text-xs text-muted-foreground">{scan.set} · {scan.game}</p>
                       </div>
                     </div>
                     <div className="text-right shrink-0 ml-3">
-                      <p className="text-sm font-semibold tabular-nums">${scan.price?.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p>
                       <p className="text-xs text-muted-foreground">{timeAgo(scan.createdAt)}</p>
                     </div>
                   </div>
@@ -188,20 +189,19 @@ export default function InsightsPage() {
                     : "No price movement recorded yet. Aura logs your cards' prices over time — movers appear here once there's a change to report."}
                 </div>
               ) : priceMovers.map((mover: any) => (
-                <div key={mover.name} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
+                <div key={`${mover.id}:${mover.scope}:${mover.source}`} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{mover.name}</p>
-                    <p className="text-xs text-muted-foreground">{mover.game}</p>
+                    <p className="text-xs text-muted-foreground">{mover.game} · {mover.scope} · {mover.source}</p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-3">
                     <Badge
                       variant="secondary"
-                      className={`text-xs tabular-nums ${mover.trend === "up" ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}`}
+                      className={`text-xs tabular-nums ${mover.change > 0 ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}`}
                     >
-                      {mover.trend === "up" ? <ArrowUpRight className="h-3 w-3 mr-0.5" /> : <ArrowDownRight className="h-3 w-3 mr-0.5" />}
-                      {mover.percent}
+                      {mover.change > 0 ? <ArrowUpRight className="h-3 w-3 mr-0.5" /> : <ArrowDownRight className="h-3 w-3 mr-0.5" />}
+                      {mover.change > 0 ? "+" : ""}{mover.change.toFixed(1)}% · 7d
                     </Badge>
-                    <span className="text-sm font-medium w-16 text-right tabular-nums">{mover.change}</span>
                   </div>
                 </div>
               ))}

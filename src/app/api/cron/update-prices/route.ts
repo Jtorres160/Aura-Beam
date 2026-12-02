@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { allocateRunDeadlines, TOTAL_BUDGET_MS } from "@/lib/services/cron-budget";
 import { refreshOwnedPrices, type OwnedPriceDb } from "@/lib/services/owned-price-refresh";
+import { refreshCollectionPricing } from "@/lib/pricing/collection";
 import {
   syncNewSets,
   refreshCatalogPrices,
@@ -64,6 +65,11 @@ export async function GET(request: Request) {
       deadlines.catalogPrices,
       dryRun,
     );
+    const editionPricing = dryRun ? { status: "skipped_dry_run", checked: 0, updated: 0 } :
+      await refreshCollectionPricing(startedAt + 53_000).catch(() => {
+        console.warn("[pricing] nightly refresh unavailable");
+        return { status: "failed", checked: 0, updated: 0 };
+      });
 
     // `complete` is the health signal, NOT `success`. `success` only ever meant
     // "the handler didn't throw"; conflating the two is how a run that examined
@@ -95,6 +101,7 @@ export async function GET(request: Request) {
       ownedPrices,
       newSets,
       catalogPrices,
+      editionPricing,
     });
   } catch (error) {
     // Only reached on a truly unexpected error; each phase isolates its own.

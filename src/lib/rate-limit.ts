@@ -87,6 +87,11 @@ const scanWindows = new Map<string, number[]>();
 const captureReportWindows = new Map<string, number[]>();
 const feedbackWindows = new Map<string, number[]>();
 const contactWindows = new Map<string, number[]>();
+const pricingWindows = new Map<string, number[]>();
+
+export function checkPricingBurst(userId: string) {
+  return checkBurst(pricingWindows, userId, 60);
+}
 
 /**
  * Shared sliding-window check. Denied attempts are not recorded, so a

@@ -25,6 +25,7 @@ export function serializeSavedCard(input: SerializeSavedCardInput): SavedCard {
     id: localCard.id,
     name: localCard.name,
     set: localCard.setName,
+    collectorNumber: localCard.game === "YUGIOH" ? null : localCard.collectorNumber,
     game: localCard.game,
     archive,
     prices: {
