@@ -4,6 +4,9 @@ import type { ProviderFetchBudget } from "@/lib/providers/http";
 
 const BASE_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php";
 
+const withoutPunctuation = (name: string) => name.normalize("NFKC").toLowerCase()
+  .replace(/\p{P}/gu, "").replace(/\s+/gu, " ").trim();
+
 // Per-request timeout (Phase 5.2.5): a hung upstream must become a classified
 // failure, not an indefinitely spinning scan.
 //
@@ -15,7 +18,7 @@ const BASE_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php";
 // throws, and getYugiohCardById() is the lenient adapter over it for callers
 // that genuinely want a null.
 
-export async function searchYugiohCards(query: string, setCode?: string) {
+export async function searchYugiohCards(query: string) {
   // Try exact name first. 400 = "no card by that name" — a real answer.
   const exact = await fetchProviderJson<{ data?: any[] }>(
     `${BASE_URL}?name=${encodeURIComponent(query)}`,
@@ -32,7 +35,19 @@ export async function searchYugiohCards(query: string, setCode?: string) {
     { emptyStatuses: [400] },
   );
   console.log(`[Yugioh] Fuzzy search found ${fuzzy?.data?.length || 0} results for "${query}"`);
-  return fuzzy?.data ?? [];
+  if (fuzzy?.data?.length) return fuzzy.data;
+
+  // OCR can drop punctuation in a title. A single short substring query can
+  // recover it, but only return a full-name match and leave ranking unchanged.
+  const title = withoutPunctuation(query);
+  const firstWord = title.split(" ")[0];
+  if (!title.includes(" ") || !/^[a-z0-9]{4,24}$/.test(firstWord)) return [];
+  const broader = await fetchProviderJson<{ data?: any[] }>(
+    `${BASE_URL}?fname=${encodeURIComponent(firstWord)}`,
+    { emptyStatuses: [400] },
+  );
+  return (broader?.data ?? []).filter((card) =>
+    typeof card?.name === "string" && withoutPunctuation(card.name) === title);
 }
 
 /**

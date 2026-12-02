@@ -39,7 +39,7 @@ import {
 } from "@/lib/services/pokemon-catalog";
 import { searchScryfallCardByName, fetchAllMTGPrintings, formatScryfallCard, searchScryfallBySetAndCollector, searchScryfallDeepFallback, fetchScryfallCardById } from "@/lib/services/scryfall";
 import { searchYugiohCards, getYugiohPrintings, formatYugiohCard, fetchYugiohCardById } from "@/lib/services/yugioh";
-import { collectorNumberKey, foldName, printedTotalFromCollectorNumber, type CandidatePrinting } from "@/lib/scanner/evidence";
+import { foldName, printedTotalFromCollectorNumber, type CandidatePrinting } from "@/lib/scanner/evidence";
 
 // Moved to the evidence layer so printing ranking (rank.ts) can read the same
 // key; re-exported here so existing importers keep their path.

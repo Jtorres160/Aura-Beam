@@ -70,7 +70,7 @@ export type ExtractResult =
   | { ok: false; status: number; message: string };
 
 // ─── Step 1: OCR — Extract card name and game from image ────────────────────
-export async function extractCardFields(imageUrl: string): Promise<ExtractResult> {
+export async function extractCardFields(imageUrl: string, signal?: AbortSignal): Promise<ExtractResult> {
   let identifiedCard: any;
   try {
     console.log("[Scanner] Step 1: OCR — identifying card name...");
@@ -102,19 +102,20 @@ Return ONLY raw JSON. No markdown. No explanation.`
       // by the fixed JSON shape, so this adds headroom, not rambling room.
       max_tokens: 160,
       temperature: 0.1,
-    }, { timeout: OCR_TIMEOUT_MS, maxRetries: OCR_MAX_RETRIES }));
+    }, { timeout: OCR_TIMEOUT_MS, maxRetries: OCR_MAX_RETRIES, signal }));
 
     logOcrCost("full", imageUrl, "auto", aiResponse.usage);
     const aiMessage = aiResponse.choices[0]?.message?.content || "{}";
-    console.log("[Scanner] OCR response:", aiMessage);
-
     let cleanMessage = aiMessage.trim();
     if (cleanMessage.startsWith("```")) {
       cleanMessage = cleanMessage.replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "");
     }
     identifiedCard = JSON.parse(cleanMessage);
   } catch (aiError: any) {
-    console.error("[Scanner] OCR Error:", aiError?.message || aiError);
+    console.warn("[Scanner] OCR request failed", { status: aiError?.status, code: aiError?.code });
+    if (aiError?.code === "credit_balance_exhausted" || aiError?.code === "insufficient_quota") {
+      return { ok: false, status: 503, message: "Card recognition is unavailable because the vision provider account has no credits." };
+    }
     if (aiError?.status === 429 || aiError?.code === "rate_limit_exceeded") {
       // The throttle already waited out several refills and the bucket is
       // still empty — tell the collector to pause, not paste the raw quota
@@ -122,13 +123,17 @@ Return ONLY raw JSON. No markdown. No explanation.`
       // loop simply tries again on the next tick.
       return { ok: false, status: 429, message: "Scanning very fast — pausing a moment to catch up. Hold steady." };
     }
-    const userMessage = aiError?.code === "invalid_image_format"
-      ? "Camera frame was invalid. Please ensure your camera is working and try again."
-      : `AI vision error: ${aiError?.message || "Unknown error"}`;
-    return { ok: false, status: 400, message: userMessage };
+    if (aiError?.code === "invalid_image_format") {
+      return { ok: false, status: 400, message: "The camera frame could not be read. Capture it again." };
+    }
+    return { ok: false, status: 503, message: "Card recognition is temporarily unavailable. Try again shortly." };
   }
 
-  if (!identifiedCard.name || identifiedCard.name.trim() === "") {
+  if (!identifiedCard || typeof identifiedCard.name !== "string") {
+    return { ok: false, status: 502, message: "Card recognition returned an incomplete result. Try again." };
+  }
+  const field = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  if (!field(identifiedCard.name)) {
     return { ok: false, status: 404, message: "No trading card detected in the image. Try holding the card closer." };
   }
 
@@ -136,13 +141,13 @@ Return ONLY raw JSON. No markdown. No explanation.`
     ok: true,
     fields: {
       identifiedCard,
-      cardName: identifiedCard.name.trim(),
-      aiGame: identifiedCard.game || "",
-      setCode: identifiedCard.setCode?.trim() || "",
-      collectorNumber: identifiedCard.collectorNumber?.trim() || "",
-      manaCost: identifiedCard.manaCost?.trim() || "",
-      typeLine: identifiedCard.typeLine?.trim() || "",
-      powerToughness: identifiedCard.powerToughness?.trim() || "",
+      cardName: field(identifiedCard.name),
+      aiGame: field(identifiedCard.game),
+      setCode: field(identifiedCard.setCode),
+      collectorNumber: field(identifiedCard.collectorNumber),
+      manaCost: field(identifiedCard.manaCost),
+      typeLine: field(identifiedCard.typeLine),
+      powerToughness: field(identifiedCard.powerToughness),
     },
   };
 }
@@ -163,13 +168,13 @@ export interface StripReadings {
   artist?: FieldReading;
 }
 
-export async function extractBottomStrip(imageUrl: string): Promise<StripReadings> {
+export async function extractBottomStrip(imageUrl: string, stripTop?: number, signal?: AbortSignal): Promise<StripReadings> {
   try {
     console.log("[Scanner] Step 1c: Strip OCR — reading the set/collector strip...");
     // M3-B: crop to the bottom set/CN band before the read. cropBottomStrip is
     // best-effort — on any failure it returns the original image unchanged, so
     // this line can only ever shrink the payload, never break the call.
-    const stripImage = await cropBottomStrip(imageUrl);
+    const stripImage = await cropBottomStrip(imageUrl, stripTop);
     const cropped = stripImage !== imageUrl;
     const aiResponse = await throttleVision(() => openai.chat.completions.create({
       model: "gpt-4o-mini",
@@ -190,12 +195,10 @@ If the bottom strip is not legible, return every value as "". Return ONLY raw JS
       ],
       max_tokens: 80,
       temperature: 0.0,
-    }, { timeout: OCR_TIMEOUT_MS, maxRetries: OCR_MAX_RETRIES }));
+    }, { timeout: OCR_TIMEOUT_MS, maxRetries: OCR_MAX_RETRIES, signal }));
 
     logOcrCost(cropped ? "strip-crop" : "strip-full", stripImage, STRIP_DETAIL, aiResponse.usage);
     const raw = aiResponse.choices[0]?.message?.content || "{}";
-    console.log("[Scanner] Strip OCR response:", raw);
-
     let clean = raw.trim();
     if (clean.startsWith("```")) {
       clean = clean.replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "");

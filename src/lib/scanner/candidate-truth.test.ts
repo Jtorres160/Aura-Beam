@@ -17,7 +17,7 @@
 //
 // Run: node --import ./test/register.mjs --test src/lib/scanner/candidate-truth.test.ts
 
-import { describe, test, beforeEach, afterEach } from "node:test";
+import { describe, test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import type { CandidateSourceStatus } from "@/lib/scanner/candidates";
 
@@ -33,23 +33,32 @@ const {
 } = await import("@/lib/scanner/candidates");
 import { messageForUnavailableSources } from "@/lib/scanner/failure";
 import type { CandidatePrinting } from "@/lib/scanner/evidence";
+import { searchYugiohCards } from "@/lib/services/yugioh";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-// ─── Fixtures ───────────────────────────────────────────────────────────────
-
-const pokemonCard = (name: string, number: string) => ({
-  id: `sv3-${number}`,
-  name,
-  number,
-  set: { id: "sv3", name: "Obsidian Flames", ptcgoCode: "OBF", printedTotal: 197 },
-  images: { small: "s.png", large: "l.png" },
-  rarity: "Rare",
-  tcgplayer: { prices: { holofoil: { market: 5 } } },
+test("Yu-Gi-Oh! lookup recovers dropped punctuation without returning substring matches", async () => {
+  const queries: string[] = [];
+  const card = { id: 1, name: "Parl, Hermit of Dark World" };
+  globalThis.fetch = async (input) => {
+    const query = new URL(String(input)).searchParams;
+    queries.push([...query.keys()][0] + ":" + [...query.values()][0]);
+    if (query.get("fname") === "parl") {
+      return Response.json({ data: [card, { id: 2, name: "Parlor Dragonmaid" }] });
+    }
+    return new Response(null, { status: 400 });
+  };
+  assert.deepEqual(await searchYugiohCards("Parl Hermit of Dark World"), [card]);
+  assert.deepEqual(await searchYugiohCards("Parl Hermit of the Dark World"), []);
+  assert.deepEqual(queries.slice(0, 3), [
+    "name:Parl Hermit of Dark World", "fname:Parl Hermit of Dark World", "fname:parl",
+  ]);
 });
+
+// ─── Fixtures ───────────────────────────────────────────────────────────────
 
 /** Every request times out — the sensor is dark. */
 function stubTimeout() {

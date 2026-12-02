@@ -38,6 +38,7 @@ export interface SavedCard {
   name: string;
   /** Set NAME (serialized as `set`, from Card.setName). */
   set: string;
+  collectorNumber?: string | null;
   game: string;
   /** What this card means in the user's archive; null when lookup was unavailable. */
   archive: ArchiveContext | null;

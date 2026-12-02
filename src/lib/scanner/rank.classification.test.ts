@@ -130,6 +130,30 @@ test("ranked narrowing and direct lookup produce identical evidence classificati
   assert.ok(direct.confidence >= ACCEPT_THRESHOLD_AUTOSCAN);
 });
 
+test("a fuzzy Yu-Gi-Oh match requires selection even when only one artwork exists", async () => {
+  const candidate = printing({ externalId: "a", name: "Bottomless Trap Hole", game: "YUGIOH" });
+  const input = {
+    printings: [candidate],
+    fallbackCard: null,
+    scannedImageUrl: "img",
+    learningRule: null,
+  };
+  const fuzzy = await scorer.score({
+    ...input,
+    cardName: "Trap Hole",
+    evidence: { identity: { name: reading("Trap Hole", 0.85, "ocr-full") }, printing: {} },
+  });
+  assert.equal(fuzzy.decision.action, "disambiguate");
+  assert.deepEqual(fuzzy.decision.candidates, [candidate]);
+
+  const exact = await scorer.score({
+    ...input,
+    cardName: candidate.name,
+    evidence: { identity: { name: reading(candidate.name, 0.85, "ocr-full") }, printing: {} },
+  });
+  assert.equal(exact.decision.action, "accept");
+});
+
 // ─── Regression guard: set code ALONE is weaker and must NOT be promoted ──────
 
 // ─── Flag-off guard: CN+printed-total narrowing ships DARK ───────────────────

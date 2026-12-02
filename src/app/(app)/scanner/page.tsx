@@ -6,7 +6,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { useSession } from "next-auth/react";
 import { useScannerState } from "@/components/providers/scanning-context";
 import {
-  Camera, X, RotateCcw, Check, AlertCircle,
+  Camera, X, RotateCcw, Check, AlertCircle, SwitchCamera,
   Sparkles, Loader2, Scan, RefreshCw, Layers, Trash2, CheckCircle2
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,13 +16,12 @@ import {
   computeCaptureRoi,
   MANUAL_FRAME_COUNT,
   AUTO_FRAME_COUNT,
-  PREFERRED_CAMERA_WIDTH,
-  PREFERRED_CAMERA_HEIGHT,
   ROI_CAPTURE_DEFAULT,
   ROI_CAPTURE_PAD,
   type CaptureRegion,
   type CaptureResult,
 } from "@/lib/scanner/capture";
+import { acquireCameraStream, cameraErrorMessage, enableContinuousFocus, type CameraFacing } from "@/lib/scanner/camera";
 import type { CaptureFailureReason } from "@/lib/scanner/capture-rejection";
 import { LiveMetricsController } from "@/lib/scanner/live-metrics";
 import { evaluateReadiness, LIVE_THRESHOLDS } from "@/lib/scanner/readiness";
@@ -45,47 +44,20 @@ import { useScanSound } from "@/hooks/use-scan-sound";
 import { primeScanAudio, playScanChime } from "@/lib/audio/scan-chime";
 // TEMPORARY dev-only calibration overlay — remove with Phase 4.5 cleanup.
 import { LiveMetricsDebugOverlay } from "./live-metrics-debug-overlay";
-import { formatMarketPrice } from "@/lib/cards/market-price";
+import { CandidatePrices, CardMarket } from "@/components/pricing/card-market";
 import { RevealPlate } from "@/components/scanner/reveal-plate";
 import { ReportIssue } from "@/components/scanner/report-issue";
 import { revealAccentHex } from "@/lib/cards/card-color";
 import { PendingScannerWriteStore, type PendingScannerWrite } from "@/lib/collections/pending-scanner-write";
+import { visibleScanEvidence } from "@/lib/scanner/visible-evidence";
 import type { SavedCard, DisambiguationCandidate, PostAddArchive } from "@/types/card";
 import type { ArchiveContext } from "@/types";
 
 type ScanState = "idle" | "scanning" | "processing" | "result" | "bulk-review" | "disambiguation" | "error";
 
-/** Same card re-identified within this window = the card is still sitting in
- *  front of the camera, not a deliberate duplicate. After the window a repeat
- *  of the same card IS queued — collectors scan playsets of one card. */
-const BULK_DUPLICATE_WINDOW_MS = 10_000;
-
-// Acquire a camera stream, retrying once with relaxed constraints when the
-// first attempt fails in a way a lighter request usually clears:
-//   - AbortError "Timeout starting video source": the high-res negotiation
-//     stalled (common on Windows webcams) or the device was mid-release.
-//   - NotReadableError: a transient lock that cleared as another consumer let go.
-//   - OverconstrainedError: no camera matched the ideal resolution.
-// The retry drops the resolution hints entirely and lets the browser pick.
-async function acquireCameraStream(): Promise<MediaStream> {
-  const preferred: MediaStreamConstraints = {
-    video: {
-      facingMode: { ideal: "environment" },
-      width: { ideal: PREFERRED_CAMERA_WIDTH },
-      height: { ideal: PREFERRED_CAMERA_HEIGHT },
-    },
-  };
-  try {
-    return await navigator.mediaDevices.getUserMedia(preferred);
-  } catch (err) {
-    const name = (err as DOMException)?.name;
-    if (name === "AbortError" || name === "NotReadableError" || name === "OverconstrainedError") {
-      console.warn(`[Scanner] Camera start failed (${name}); retrying with relaxed constraints...`);
-      return await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
-    }
-    throw err;
-  }
-}
+const RECTIFY_CARD = process.env.NEXT_PUBLIC_SCANNER_RECTIFY === "1";
+const LOCAL_FIXTURES = process.env.NEXT_PUBLIC_AURA_LOCAL_FIXTURES === "1";
+const MAX_BULK_SIZE = 250;
 
 /** "Jun 28" / "Jun 28, 2025" — the register a catalog card would use. */
 function formatFiledDate(iso: string): string {
@@ -98,30 +70,24 @@ function formatFiledDate(iso: string): string {
 }
 
 /** One quiet line describing what this card means in the user's archive. */
-function archiveCaption(archive: ArchiveContext | null): string | null {
+function archiveCaption(archive: ArchiveContext | null, setVerified: boolean): string | null {
   if (!archive) return null;
   if (archive.inCollection) {
     const copies = archive.quantity > 1 ? ` · ×${archive.quantity}` : "";
     const filed = archive.addedAt ? ` · filed ${formatFiledDate(archive.addedAt)}` : "";
     return `Already in your archive${copies}${filed}`;
   }
+  if (!setVerified) return "New to your archive";
   if (archive.setOwnedCount > 0) {
     return `New to your archive · ${archive.setOwnedCount} from this set already held`;
   }
   return "New to your archive · first from this set";
 }
 
-const STRONG_SCAN_RESULT_METHODS = new Set([
-  "set-cn-verified",
-  "name-cn-total-verified",
-  "single-printing",
-  "user-selection",
-]);
-
 function scanResultCaption(method?: string | null): string {
-  return method && STRONG_SCAN_RESULT_METHODS.has(method)
-    ? "Match found · New entry"
-    : "Suggested match · New entry";
+  if (method === "set-cn-verified" || method === "name-cn-total-verified") return "Printing matched";
+  if (!method || method === "user-selection") return "Collector selected";
+  return "Suggested match";
 }
 
 /**
@@ -180,11 +146,14 @@ export default function ScannerPage() {
   const [isAdding, setIsAdding] = useState(false);
   const [isRejecting, setIsRejecting] = useState(false);
   const [addSuccess, setAddSuccess] = useState(false);
+  const [addNotice, setAddNotice] = useState("");
   // Post-add archive totals (Phase 5 · Batch 2) — returned by the add routes.
   const [postAddArchive, setPostAddArchive] = useState<PostAddArchive | null>(null);
   const [selectedGame, setSelectedGame] = useState<string>("All");
   const [disambiguationCandidates, setDisambiguationCandidates] = useState<DisambiguationCandidate[]>([]);
   const [disambiguationCardName, setDisambiguationCardName] = useState("");
+  const [reviewEvidenceNote, setReviewEvidenceNote] = useState<string | null>(null);
+  const [scanEvidence, setScanEvidence] = useState<string[]>([]);
   // ScanHistory row of the attempt that triggered disambiguation — echoed to
   // save-selection so the user's pick lands on that row as ground truth.
   const [disambiguationScanId, setDisambiguationScanId] = useState<string | null>(null);
@@ -193,6 +162,7 @@ export default function ScannerPage() {
   const [isAutoScan, setIsAutoScan] = useState(false);
   const [isBulkMode, setIsBulkMode] = useState(false);
   const [bulkQueue, setBulkQueue] = useState<SavedCard[]>([]);
+  const bulkLimitReached = isBulkMode && bulkQueue.length >= MAX_BULK_SIZE;
 
   const [autoScanBusy, setAutoScanBusy] = useState(false); // only for UI spinner
   // Why the last auto/bulk attempt didn't queue a card (Phase 5.2.5). Silent
@@ -200,14 +170,19 @@ export default function ScannerPage() {
   // instrument honest without interrupting the loop.
   const [autoSkipNotice, setAutoSkipNotice] = useState<{ message: string; count: number } | null>(null);
   const autoSkipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRetryAtRef = useRef(0);
   const isAutoScanningRef = useRef(false); // true lock — prevents overlapping scans
-  const lastBulkAddRef = useRef<{ id: string; at: number } | null>(null); // bulk dedup window
+  const lastBulkAddRef = useRef<string | null>(null);
   const pendingStoreRef = useRef<PendingScannerWriteStore | null>(null);
   const [pendingWrite, setPendingWrite] = useState<PendingScannerWrite | null>(null);
   const [storageAvailable, setStorageAvailable] = useState<boolean | null>(null);
   const [storageRecoveryProblem, setStorageRecoveryProblem] = useState(false);
   const [recoveryNotice, setRecoveryNotice] = useState("");
+  const [bulkSaveStarted, setBulkSaveStarted] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [cameraNotice, setCameraNotice] = useState("");
+  const [cameraFacing, setCameraFacing] = useState<CameraFacing>("environment");
 
   const pendingStore = useCallback(() => {
     if (!pendingStoreRef.current) {
@@ -229,6 +204,8 @@ export default function ScannerPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cameraSessionRef = useRef<AbortController | null>(null);
+  const cameraStartingRef = useRef(false);
   // Guide overlay box — source of truth for ROI capture (Phase 4.5 · Commit 2).
   const guideRef = useRef<HTMLDivElement>(null);
 
@@ -258,6 +235,7 @@ export default function ScannerPage() {
   useEffect(() => {
     const isActive = ["scanning", "processing", "bulk-review"].includes(state);
     setIsActivelyScanningOrProcessing(isActive);
+    return () => setIsActivelyScanningOrProcessing(false);
   }, [state, setIsActivelyScanningOrProcessing]);
 
   // ─── Camera Management ────────────────────────────────────────────────
@@ -266,27 +244,35 @@ export default function ScannerPage() {
   // callback ref only fires on mount, so "Restart Camera" while scanning must
   // re-attach explicitly or the preview freezes on the stopped old stream with
   // cameraReady stuck false — a dead scanner until the page was left.
-  const attachStreamToVideo = useCallback((video: HTMLVideoElement) => {
-    if (!streamRef.current) return;
-    video.srcObject = streamRef.current;
-
-    const playVideo = () => {
-      video.play()
-        .then(() => {
-          console.log("[Scanner] Camera stream playing");
-        })
-        .catch((err) => {
-          console.warn("[Scanner] Failed to autoplay, retrying:", err);
-          setTimeout(playVideo, 300);
-        });
-    };
-
-    playVideo();
+  const releaseCamera = useCallback(() => {
+    const stream = streamRef.current;
+    streamRef.current = null;
+    if (stream && videoRef.current?.srcObject === stream) videoRef.current.srcObject = null;
+    stream?.getTracks().forEach((track) => track.stop());
+    if (canvasRef.current) canvasRef.current.width = 0;
   }, []);
 
-  // Returns true when the camera is up and state is "scanning" — callers that
-  // must not strand the UI (bulk disambiguation resume) branch on it.
-  const startCamera = useCallback(async (): Promise<boolean> => {
+  const cancelCameraSession = useCallback(() => {
+    cameraSessionRef.current?.abort();
+    cameraSessionRef.current = null;
+    cameraStartingRef.current = false;
+    isAutoScanningRef.current = false;
+    releaseCamera();
+  }, [releaseCamera]);
+
+  const attachStreamToVideo = useCallback((video: HTMLVideoElement) => {
+    const stream = streamRef.current;
+    if (!stream) return;
+    video.srcObject = stream;
+    void video.play().catch(() => {
+      if (streamRef.current === stream && videoRef.current === video) {
+        setCameraNotice("The camera preview paused. Restart the camera to continue.");
+      }
+    });
+  }, []);
+
+  const startCamera = useCallback(async (facing?: CameraFacing): Promise<boolean> => {
+    if (cameraStartingRef.current) return false;
     // Unlock audio on this tap. Mobile browsers — iOS Safari strictest — only
     // let an AudioContext start from inside a user gesture, and this is the
     // gesture that begins a scanning session, so the completion chime later
@@ -295,74 +281,59 @@ export default function ScannerPage() {
     // call stack and iOS will refuse.
     primeScanAudio();
 
-    // Pre-flight: getUserMedia only exists in a secure context (HTTPS or
-    // localhost). Opening the dev server's Network URL (http://192.168.x.x)
-    // leaves navigator.mediaDevices undefined — which otherwise surfaces as a
-    // misleading "permission denied" message even though nothing was denied.
     if (!navigator.mediaDevices?.getUserMedia) {
-      const insecure =
-        typeof window !== "undefined" &&
-        !window.isSecureContext &&
-        !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
-      alert(
-        insecure
-          ? `Camera needs a secure connection. Open the app at http://localhost:${window.location.port || "3000"} (not the network IP ${window.location.hostname}) or use HTTPS.`
-          : "This browser doesn't expose camera access (navigator.mediaDevices is unavailable). Try Chrome, Edge, or Safari."
-      );
+      setCameraNotice(window.isSecureContext
+        ? "Camera access is unavailable in this browser."
+        : "Camera access requires HTTPS or localhost.");
       return false;
     }
 
-    try {
-      // Stop any existing stream first — a lingering handle is itself a common
-      // cause of "Timeout starting video source" on the next request.
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
+    cancelCameraSession();
+    const controller = new AbortController();
+    cameraSessionRef.current = controller;
+    cameraStartingRef.current = true;
+    setCameraStarting(true);
+    setCameraReady(false);
+    setAutoScanBusy(false);
+    setCameraNotice("");
+    const requestedFacing = facing ?? cameraFacing;
 
-      // Request QHD (~2560×1440) as `ideal`, retrying with relaxed constraints
-      // if the high-res start times out or the device is briefly locked.
-      const mediaStream = await acquireCameraStream();
+    try {
+      const mediaStream = await acquireCameraStream(navigator.mediaDevices, requestedFacing, facing !== undefined, controller.signal);
+      if (controller.signal.aborted) {
+        mediaStream.getTracks().forEach((track) => track.stop());
+        return false;
+      }
       streamRef.current = mediaStream;
-      setCameraReady(false);
-      // Mid-session restart: the <video> is already mounted, so the callback
-      // ref won't fire — attach the fresh stream here. onCanPlay then re-fires
-      // and restores cameraReady.
+      const track = mediaStream.getVideoTracks()[0];
+      if (!track || track.readyState === "ended") throw new DOMException("Camera ended", "NotReadableError");
+      const actualFacing = track.getSettings().facingMode;
+      setCameraFacing(actualFacing === "user" || actualFacing === "environment" ? actualFacing : requestedFacing);
+      track.addEventListener("ended", () => {
+        if (streamRef.current !== mediaStream) return;
+        cancelCameraSession();
+        setCameraReady(false);
+        setCameraStarting(false);
+        setAutoScanBusy(false);
+        setCameraNotice("The camera disconnected. Restart it to continue.");
+      }, { once: true, signal: controller.signal });
+      void enableContinuousFocus(track);
       if (videoRef.current) attachStreamToVideo(videoRef.current);
       setState("scanning");
       return true;
     } catch (err) {
-      // Surface the ACTUAL failure — a single generic message hides whether
-      // permission was denied, the camera is busy, or no camera exists.
-      const e = err as DOMException;
-      console.error("Camera error:", e?.name, e?.message, err);
-      let message: string;
-      switch (e?.name) {
-        case "NotAllowedError":
-        case "SecurityError":
-          message = "Camera permission is blocked for this site. Click the camera icon in the address bar, set it to Allow, then reload.";
-          break;
-        case "NotReadableError":
-        case "TrackStartError":
-          message = "Your camera is already in use by another app (Zoom, Teams, OBS, another tab). Close it and try again.";
-          break;
-        case "AbortError":
-          message = "The camera timed out while starting — usually another app is holding it, or it's still initializing. Close other camera apps and try again.";
-          break;
-        case "NotFoundError":
-        case "DevicesNotFoundError":
-          message = "No camera was found on this device.";
-          break;
-        case "OverconstrainedError":
-          message = "No camera matched the requested settings. Try a different camera.";
-          break;
-        default:
-          message = `Could not start the camera${e?.name ? ` (${e.name})` : ""}. ${e?.message || "Please try again."}`;
+      if (!controller.signal.aborted) {
+        releaseCamera();
+        setCameraNotice(cameraErrorMessage(err));
       }
-      alert(message);
       return false;
+    } finally {
+      if (cameraSessionRef.current === controller) {
+        cameraStartingRef.current = false;
+        setCameraStarting(false);
+      }
     }
-  }, [attachStreamToVideo]);
+  }, [attachStreamToVideo, cameraFacing, cancelCameraSession, releaseCamera]);
 
   // Callback ref: fires the instant the <video> element mounts into the DOM.
   // This avoids the race condition where AnimatePresence mode="wait" delays
@@ -379,17 +350,13 @@ export default function ScannerPage() {
   );
 
   const stopCamera = useCallback(() => {
-    isAutoScanningRef.current = false;
+    cancelCameraSession();
     setIsAutoScan(false);
     setIsBulkMode(false);
     setAutoScanBusy(false);
     setCameraReady(false);
-    
-    // Stop camera stream
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
+    setCameraStarting(false);
+    setCameraNotice("");
 
     // If in bulk mode and have queue, go to review. Otherwise idle.
     if (bulkQueue.length > 0) {
@@ -397,7 +364,7 @@ export default function ScannerPage() {
     } else {
       setState("idle");
     }
-  }, [bulkQueue.length]);
+  }, [bulkQueue.length, cancelCameraSession]);
 
   const toggleScanMode = useCallback((mode: "manual" | "auto" | "bulk") => {
     if (mode === "manual") {
@@ -419,7 +386,7 @@ export default function ScannerPage() {
   // Map the on-screen guide box to a source-pixel crop. Returns null (→ full
   // frame) when ROI is disabled or any measurement is invalid, so ROI can never
   // make capture worse than before.
-  const computeRoiForCapture = useCallback((): CaptureRegion | null => {
+  const computeRoiForCapture = useCallback((pad = ROI_CAPTURE_PAD): CaptureRegion | null => {
     if (!roiCaptureEnabledRef.current) return null;
     const video = videoRef.current;
     const guide = guideRef.current;
@@ -438,7 +405,7 @@ export default function ScannerPage() {
       guideY: gRect.top - vRect.top,
       guideW: gRect.width,
       guideH: gRect.height,
-      pad: ROI_CAPTURE_PAD,
+      pad,
     });
   }, []);
 
@@ -465,12 +432,18 @@ export default function ScannerPage() {
   // auto) — reporting here means no path can be added later that silently skips
   // measurement.
   const captureBestFrame = useCallback(
-    async (frameCount: number, debugLabel?: string): Promise<CaptureResult> => {
+    async (frameCount: number, signal: AbortSignal, mode: string): Promise<CaptureResult> => {
+      const roi = computeRoiForCapture();
+      const guide = roi && computeRoiForCapture(0);
       const result = await captureSharpestFrame(videoRef.current, canvasRef.current, {
         frameCount,
-        roi: computeRoiForCapture() ?? undefined,
+        roi: roi ?? undefined,
+        guide: guide ?? undefined,
+        hashCanvas: mode === "smart" ? aHashCanvasRef.current ?? undefined : undefined,
+        rectify: RECTIFY_CARD,
+        signal,
       });
-      if (!result.ok) reportCaptureRejection(result.reason, debugLabel);
+      if (!result.ok && !signal.aborted && !document.hidden) reportCaptureRejection(result.reason, mode);
       return result;
     },
     [computeRoiForCapture, reportCaptureRejection]
@@ -490,16 +463,21 @@ export default function ScannerPage() {
   // recognized-but-still-in-frame, or sent to disambiguation) and false on any
   // failure. Smart capture commits its dedup hash only on true — a failed
   // attempt must stay retryable (Phase 5.2.5 bulk dead-stall fix).
-  const processScanRequest = useCallback(async (base64Image: string, isBackground: boolean = false): Promise<boolean> => {
+  const processScanRequest = useCallback(async (
+    capture: Pick<Extract<CaptureResult, { ok: true }>, "dataUrl" | "stripTop">, signal: AbortSignal, isBackground: boolean,
+    requestedGame = selectedGame,
+  ): Promise<boolean> => {
     const requestedAt = performance.now();
     const diagMode = isBackground ? (isBulkMode ? "bulk" : "auto") : "manual";
     try {
       const res = await fetch(`/api/scanner/scan`, {
         method: "POST",
+        signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          image: base64Image,
-          game: selectedGame === "All" ? undefined : selectedGame,
+          image: capture.dataUrl,
+          stripTop: capture.stripTop,
+          game: requestedGame === "All" ? undefined : requestedGame,
           // Background (auto/bulk) scans save with no review screen, so the
           // server holds them to a stricter confidence threshold.
           isAutoScan: isBackground,
@@ -508,6 +486,13 @@ export default function ScannerPage() {
 
       if (!res.ok) {
         const errJson = await res.json().catch(() => null);
+        if (signal.aborted) return false;
+        if (res.status === 429) {
+          const retryAfter = Number(res.headers.get("Retry-After"));
+          if (Number.isFinite(retryAfter) && retryAfter > 0) {
+            autoRetryAtRef.current = performance.now() + retryAfter * 1000;
+          }
+        }
         const msg = errJson?.message || "Failed to identify card.";
         const stage = errJson?.stage || "unknown";
         if (smartDiagEnabled) {
@@ -529,6 +514,8 @@ export default function ScannerPage() {
       }
 
       const json = await res.json();
+      if (signal.aborted) return false;
+      setScanEvidence(visibleScanEvidence(json.ocrData));
 
       if (smartDiagEnabled) {
         smartDiag.record({
@@ -544,9 +531,10 @@ export default function ScannerPage() {
       if (json.requiresDisambiguation) {
         setDisambiguationCandidates((json.candidates as DisambiguationCandidate[]) || []);
         setDisambiguationCardName(json.cardName || "");
+        setReviewEvidenceNote(typeof json.evidenceNote === "string" ? json.evidenceNote : null);
         setDisambiguationScanId(json.scanId || null);
         // Stop auto-scan while user picks.
-        isAutoScanningRef.current = false;
+        releaseCamera();
         setState("disambiguation");
         return true;
       }
@@ -554,28 +542,21 @@ export default function ScannerPage() {
       const card = json.data as SavedCard;
 
       if (isBulkMode) {
-        // Bulk Mode logic: Add to queue, do not stop camera.
-        // Time-based debounce (not consecutive-id): the same card still in
-        // frame across auto-scan ticks is skipped, but a deliberate duplicate
-        // scanned later (playsets!) queues normally.
-        const now = Date.now();
-        const last = lastBulkAddRef.current;
-        if (last && last.id === card.id && now - last.at < BULK_DUPLICATE_WINDOW_MS) {
-          console.log("[BulkScan] Ignored same card still in frame:", card.name);
-        } else {
-          lastBulkAddRef.current = { id: card.id, at: now };
-          console.log("[BulkScan] Added to queue:", card.name);
-          setBulkQueue((prev) => [...prev, card]);
+        // A stationary card can look different as lighting changes. Require
+        // an intentional copy action for consecutive results of the same ID.
+        if (lastBulkAddRef.current !== card.id) {
+          lastBulkAddRef.current = card.id;
+          setBulkQueue((prev) => prev.length < MAX_BULK_SIZE ? [...prev, card] : prev);
           // Presentational only — names what was just caught so rapid bulk
           // scanning still reads as individual captures. Does not gate, delay,
           // or otherwise touch the queue.
-          setBulkCatch({ name: card.name, at: now });
+          setBulkCatch({ name: card.name, at: Date.now() });
           confirmationTick();
           playScanChime();
         }
       } else {
         // Normal Mode logic: stop auto-scan and show result.
-        isAutoScanningRef.current = false;
+        releaseCamera();
         
         setScanResult(card);
         setState("result");
@@ -583,7 +564,10 @@ export default function ScannerPage() {
       return true;
 
     } catch (error: any) {
-      if (!isBackground) {
+      if (signal.aborted) return false;
+      if (isBackground) {
+        reportAutoSkip("Connection interrupted. Aura will try again.");
+      } else {
         // Just set the error state, no need to print scary red console errors
         setErrorMessage(error.message || "Failed to identify card.");
         setErrorStage(error.stage ?? null);
@@ -591,27 +575,71 @@ export default function ScannerPage() {
       }
       return false;
     }
-  }, [selectedGame, isBulkMode, reportAutoSkip, smartDiagEnabled]);
+  }, [selectedGame, isBulkMode, releaseCamera, reportAutoSkip, smartDiagEnabled]);
 
-  // ─── Manual Scan ──────────────────────────────────────────────────────
-  const captureCard = useCallback(async () => {
+  const submitImage = useCallback(async (file: Blob, requestedGame = selectedGame) => {
     if (!session?.user?.id) return;
-
-    // Multi-frame capture + quality gate. A poor frame (blurry / too dark /
-    // overexposed) is rejected HERE with a friendly message, so we never spend
-    // an OCR request on an unreadable image.
-    const capture = await captureBestFrame(MANUAL_FRAME_COUNT, "manual");
-    if (!capture.ok) {
-      setErrorMessage(capture.message);
-      // Client-side stage: the frame never left the device.
-      setErrorStage(`capture:${capture.reason}`);
+    if (file.size > 3 * 1024 * 1024 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setErrorMessage("Choose a JPEG, PNG, or WebP image under 3 MB.");
+      setErrorStage("parse");
       setState("error");
       return;
     }
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read this image."));
+        reader.onload = () => resolve(String(reader.result));
+        reader.readAsDataURL(file);
+      });
+      releaseCamera();
+      setState("processing");
+      await processScanRequest({ dataUrl }, new AbortController().signal, false, requestedGame);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Could not read this image.");
+      setErrorStage("parse");
+      setState("error");
+    }
+  }, [session?.user?.id, selectedGame, releaseCamera, processScanRequest]);
 
-    setState("processing");
-    await processScanRequest(capture.dataUrl, false);
-  }, [session, captureBestFrame, processScanRequest]);
+  const submitLocalFixture = useCallback(async (game: "MTG" | "POKEMON" | "YUGIOH") => {
+    try {
+      const response = await fetch(`/api/dev/fixture-image/${game}`);
+      if (!response.ok) throw new Error("Local samples require fixture mode and a local database.");
+      await submitImage(await response.blob(), game);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "Local sample is unavailable.");
+      setErrorStage("fixture");
+      setState("error");
+    }
+  }, [submitImage]);
+
+  // ─── Manual Scan ──────────────────────────────────────────────────────
+  const captureCard = useCallback(async () => {
+    const signal = cameraSessionRef.current?.signal;
+    if (!session?.user?.id || !signal || !cameraReady || isAutoScanningRef.current) return;
+    isAutoScanningRef.current = true;
+    setAutoScanBusy(true);
+    setCameraNotice("");
+
+    try {
+      const capture = await captureBestFrame(MANUAL_FRAME_COUNT, signal, "manual");
+      if (signal.aborted || document.hidden) return;
+      if (!capture.ok) {
+        setCameraNotice(capture.message);
+        return;
+      }
+      releaseCamera();
+      setCameraReady(false);
+      setState("processing");
+      await processScanRequest(capture, signal, false);
+    } finally {
+      if (!signal.aborted) {
+        isAutoScanningRef.current = false;
+        setAutoScanBusy(false);
+      }
+    }
+  }, [session, cameraReady, captureBestFrame, releaseCamera, processScanRequest]);
 
   // ─── Live Metrics Loop (Phase 4.5 · Commit 1) ─────────────────────────
   // Runs the analysis engine while the camera is live; tears it down when
@@ -624,7 +652,7 @@ export default function ScannerPage() {
     const engine = (liveMetricsRef.current ??= new LiveMetricsController());
     // Analyse the guide-box ROI (Phase 5.2.5) so readiness judges the same
     // pixels the capture gate will — full frame only when ROI is unavailable.
-    engine.start(video, computeRoiForCapture);
+    engine.start(video, computeRoiForCapture, RECTIFY_CARD ? () => computeRoiForCapture(0) : undefined);
     return () => engine.stop();
   }, [state, cameraReady, computeRoiForCapture]);
 
@@ -634,10 +662,10 @@ export default function ScannerPage() {
   // guidance chip uses) for a short dwell, and skips a card still in frame via
   // 8×8 aHash dedup.
   useEffect(() => {
-    if (state !== "scanning" || !isAutoScan || !cameraReady) return;
+    if (state !== "scanning" || !isAutoScan || !cameraReady || bulkLimitReached) return;
 
     const machine = (smartMachineRef.current ??= new SmartCaptureMachine());
-    machine.reset();
+    machine.restart();
     const hashCanvas = (aHashCanvasRef.current ??= document.createElement("canvas"));
 
     let raf = 0;
@@ -678,19 +706,21 @@ export default function ScannerPage() {
       );
     }
 
-    const runCapture = async (decisionHash: AHash | null) => {
+    const runCapture = async (decisionHash: AHash | null, signal: AbortSignal) => {
       setAutoScanBusy(true);
       // Whether this attempt actually identified a card. Drives the dedup-hash
       // commit in settle(): a failed attempt (rejected frame, server error, no
       // card found) leaves dedup memory untouched so the SAME scene can retry —
       // committing on failure was the bulk-mode dead stall (Phase 5.2.5).
       let identified = false;
+      let frameHash = decisionHash;
       try {
         if (SMART_DIAG) {
           console.log("[SmartCapture] → captureBestFrame() called");
           rec("capture_best_frame_called");
         }
-        const capture = await captureBestFrame(AUTO_FRAME_COUNT, "smart");
+        const capture = await captureBestFrame(AUTO_FRAME_COUNT, signal, "smart");
+        if (signal.aborted || document.hidden) return;
         if (SMART_DIAG) {
           console.log(
             capture.ok
@@ -703,8 +733,9 @@ export default function ScannerPage() {
           });
         }
         if (capture.ok) {
+          frameHash = capture.frameHash ?? decisionHash;
           if (SMART_DIAG) rec("ocr_dispatch", { detail: "processScanRequest reached" });
-          identified = await processScanRequest(capture.dataUrl, true);
+          identified = await processScanRequest(capture, signal, true);
         } else {
           reportAutoSkip(capture.message);
         }
@@ -712,9 +743,11 @@ export default function ScannerPage() {
       } finally {
         // Release the persistent lock BEFORE settling so a re-subscribed loop
         // can resume cleanly.
-        isAutoScanningRef.current = false;
-        setAutoScanBusy(false);
-        machine.settle(performance.now(), decisionHash, identified);
+        if (!signal.aborted) {
+          isAutoScanningRef.current = false;
+          setAutoScanBusy(false);
+          machine.settle(performance.now(), frameHash, identified);
+        }
       }
     };
 
@@ -726,7 +759,9 @@ export default function ScannerPage() {
       // unlike machine.state which reset() clears) — it's what prevents a
       // second, overlapping OCR call if the effect re-runs mid-capture (e.g.
       // the user taps a game filter while a scan is in flight).
-      if (cancelled || isAutoScanningRef.current || machine.state === "capturing") return;
+      const signal = cameraSessionRef.current?.signal;
+      if (cancelled || !signal || signal.aborted || document.hidden || now < autoRetryAtRef.current ||
+          isAutoScanningRef.current || machine.state === "capturing") return;
 
       const m = liveMetricsRef.current?.getLatest() ?? null;
       const fresh = !!m && now - m.at <= SMART_STALE_MS;
@@ -849,7 +884,7 @@ export default function ScannerPage() {
       if (result.action === "capture") {
         if (SMART_DIAG) rec("capture_triggered", { detail: "machine action=capture" });
         isAutoScanningRef.current = true;
-        void runCapture(result.hash);
+        void runCapture(result.hash, signal);
       }
     };
 
@@ -860,14 +895,18 @@ export default function ScannerPage() {
     };
     // smartDiagEnabled resolves once right after mount (while the scanner is
     // still idle), so including it never re-subscribes a live scanning loop.
-  }, [state, isAutoScan, cameraReady, smartDiagEnabled, captureBestFrame, processScanRequest, computeRoiForCapture, reportAutoSkip, isBulkMode]);
+  }, [state, isAutoScan, cameraReady, smartDiagEnabled, captureBestFrame, processScanRequest, computeRoiForCapture, reportAutoSkip, isBulkMode, bulkLimitReached]);
 
   // ─── Reset / Add to Collection ────────────────────────────────────────
   const resetScan = useCallback(() => {
+    smartMachineRef.current?.reset();
+    lastBulkAddRef.current = null;
+    setBulkSaveStarted(false);
     setScanResult(null);
     setErrorMessage("");
     setErrorStage(null);
     setAddSuccess(false);
+    setAddNotice("");
     setPostAddArchive(null);
     setBulkQueue([]);
     setDisambiguationCandidates([]);
@@ -896,6 +935,7 @@ export default function ScannerPage() {
 
   // ─── Handle user selecting a specific variant from disambiguation ─────
   const handleSelectCandidate = async (candidate: DisambiguationCandidate) => {
+    setAddNotice("");
     setIsAdding(true);
     try {
       // Identifiers only — the server re-fetches the card from its source
@@ -923,17 +963,15 @@ export default function ScannerPage() {
       const card = json.data as SavedCard;
 
       if (isBulkMode) {
-        setBulkQueue((prev) => {
-          if (prev.length > 0 && prev[prev.length - 1].id === card.id) return prev;
-          return [...prev, card];
-        });
+        lastBulkAddRef.current = card.id;
+        setBulkQueue((prev) => prev.length < MAX_BULK_SIZE ? [...prev, card] : prev);
         await resumeAfterDisambiguation();
       } else {
         setScanResult(card);
         setState("result");
       }
-    } catch (error: any) {
-      alert(error?.message || "Failed to save your selection. Please try again.");
+    } catch (error) {
+      setAddNotice(error instanceof Error ? error.message : "Failed to save your selection. Please try again.");
     } finally {
       setIsAdding(false);
     }
@@ -942,6 +980,7 @@ export default function ScannerPage() {
   const handleAddToCollection = async () => {
     if (!session?.user?.id || !scanResult?.id) return;
     setIsAdding(true);
+    setAddNotice("");
     try {
       const store = pendingStore();
       const result = await store.save(
@@ -953,7 +992,7 @@ export default function ScannerPage() {
       setPendingWrite(store.load(session.user.id));
       setStorageAvailable(store.storageAvailable);
       if (result.outcome !== "success") {
-        setRecoveryNotice(result.message);
+        setAddNotice(result.message);
         return;
       }
       setPostAddArchive(result.archive);
@@ -998,6 +1037,8 @@ export default function ScannerPage() {
   const handleAddBulkToCollection = async () => {
     if (!session?.user?.id || bulkQueue.length === 0) return;
     setIsAdding(true);
+    setBulkSaveStarted(true);
+    setAddNotice("");
     try {
       const store = pendingStore();
       const result = await store.save(
@@ -1009,7 +1050,7 @@ export default function ScannerPage() {
       setPendingWrite(store.load(session.user.id));
       setStorageAvailable(store.storageAvailable);
       if (result.outcome !== "success") {
-        setRecoveryNotice(result.message);
+        setAddNotice(result.message);
         return;
       }
       setPostAddArchive(result.archive);
@@ -1049,6 +1090,7 @@ export default function ScannerPage() {
   };
 
   const removeFromBulkQueue = (index: number) => {
+    if (bulkSaveStarted) return;
     setBulkQueue((prev) => prev.filter((_, i) => i !== index));
     if (bulkQueue.length <= 1) {
       resetScan();
@@ -1082,16 +1124,37 @@ export default function ScannerPage() {
 
   // Cleanup on unmount
   useEffect(() => {
+    const onPageHide = () => {
+      if (!streamRef.current && !cameraStartingRef.current && !isAutoScanningRef.current) return;
+      cancelCameraSession();
+      setCameraReady(false);
+      setCameraStarting(false);
+      setAutoScanBusy(false);
+      setState((current) => current === "processing" ? "idle" : current);
+      setCameraNotice("The camera session ended. Restart the camera to continue.");
+    };
+    window.addEventListener("pagehide", onPageHide);
     return () => {
-      streamRef.current?.getTracks().forEach((t) => t.stop());
+      window.removeEventListener("pagehide", onPageHide);
+      cancelCameraSession();
       if (autoSkipTimerRef.current) clearTimeout(autoSkipTimerRef.current);
     };
-  }, []);
+  }, [cancelCameraSession]);
 
   // ─── Render ───────────────────────────────────────────────────────────
   return (
     <div className="flex flex-col h-full">
       <canvas ref={canvasRef} className="hidden" />
+      {cameraNotice && (
+        <p role="status" className="mx-4 my-2 rounded-lg border border-brass/30 bg-card px-3 py-2 text-sm text-foreground">
+          {cameraNotice}
+        </p>
+      )}
+      {addNotice && (
+        <p role="status" className="mx-4 my-2 rounded-lg border border-brass/30 bg-card px-3 py-2 text-sm text-foreground">
+          {addNotice}
+        </p>
+      )}
 
       {/* The visible processing state is deliberately wordless, so this is the
           only place the scan's state is stated in words. Screen readers can
@@ -1223,11 +1286,33 @@ export default function ScannerPage() {
                   })}
                 </div>
                 <Button
-                  onClick={startCamera}
+                  onClick={() => void startCamera()}
+                  disabled={cameraStarting}
                   className="h-12 px-8 font-semibold text-base w-full max-w-xs bg-gradient-to-r from-amber-600 via-amber-400 to-amber-500 text-neutral-950 hover:from-amber-500 hover:via-amber-300 hover:to-amber-400 shadow-[0_10px_28px_-12px_rgba(212,175,55,0.6)] border-0"
                 >
-                  <Camera className="h-5 w-5 mr-2" /> Open Camera
+                  <Camera className="h-5 w-5 mr-2" /> {cameraStarting ? "Opening Camera…" : "Open Camera"}
                 </Button>
+                <label className="mt-3 cursor-pointer text-sm underline underline-offset-4 text-muted-foreground hover:text-foreground">
+                  Submit a card image
+                  <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file) void submitImage(file);
+                  }} />
+                </label>
+                {LOCAL_FIXTURES && (
+                  <div className="mt-4 rounded-lg border border-amber-500/40 p-3 text-center text-xs max-w-sm">
+                    <p className="font-semibold">Local samples · synthetic cards</p>
+                    <p className="mt-1 text-muted-foreground">Exercise review and collection saves without live recognition or market data.</p>
+                    <div className="mt-2 flex flex-wrap justify-center gap-2">
+                      {(["MTG", "POKEMON", "YUGIOH"] as const).map((game) => (
+                        <Button key={game} type="button" variant="outline" size="sm" onClick={() => void submitLocalFixture(game)}>
+                          {game === "MTG" ? "Magic" : game === "POKEMON" ? "Pokémon" : "Yu-Gi-Oh!"}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 </div>
               </motion.div>
             )}
@@ -1279,11 +1364,23 @@ export default function ScannerPage() {
                   <div className="absolute top-4 right-4 z-10 flex items-center gap-2">
                     <SoundToggle sound={scanSound} onChange={setScanSound} overlay />
                     <Button
+                      variant="outline"
+                      size="icon"
+                      disabled={cameraStarting}
+                      onClick={() => void startCamera(cameraFacing === "environment" ? "user" : "environment")}
+                      className="rounded-full h-10 w-10 bg-black/60 border-white/10 hover:bg-white/20 text-white"
+                      aria-label={cameraFacing === "environment" ? "Use front camera" : "Use rear camera"}
+                    >
+                      <SwitchCamera className="h-4 w-4" />
+                    </Button>
+                    <Button
                       variant="outline" 
                       size="icon" 
-                      onClick={startCamera} 
+                      onClick={() => void startCamera()}
+                      disabled={cameraStarting}
                       className="rounded-full h-10 w-10 bg-black/60 backdrop-blur-sm border-white/10 hover:bg-white/20 text-white transition-all shadow-md shrink-0 flex items-center justify-center"
                       title="Restart Camera"
+                      aria-label="Restart camera"
                     >
                       <RotateCcw className="h-4 w-4" />
                     </Button>
@@ -1315,14 +1412,14 @@ export default function ScannerPage() {
                       autoPlay 
                       playsInline 
                       muted
-                      onCanPlay={() => {
-                        setCameraReady(true);
-                        console.log("[Scanner] Camera feed is ready!");
+                      onPlaying={(e) => {
+                        if (streamRef.current && e.currentTarget.srcObject === streamRef.current) {
+                          setCameraReady(true);
+                          setCameraNotice("");
+                        }
                       }}
-                      onLoadedMetadata={(e) => {
-                        const v = e.target as HTMLVideoElement;
-                        v.play().catch(console.error);
-                      }}
+                      onWaiting={() => setCameraReady(false)}
+                      onPause={() => setCameraReady(false)}
                       className="w-full h-full object-cover" 
                     />
 
@@ -1382,6 +1479,8 @@ export default function ScannerPage() {
                           variant="ghost"
                           size="sm"
                           onClick={() => setSelectedGame(g)}
+                          disabled={autoScanBusy}
+                          aria-pressed={selectedGame === g}
                           className={cn(
                             "rounded-full h-8 px-4 text-xs font-semibold transition-all border",
                             selectedGame === g
@@ -1397,13 +1496,15 @@ export default function ScannerPage() {
 
                   {/* Camera Controls */}
                   <div className="p-4 pt-2 flex items-center justify-between gap-4 bg-card">
-                    <Button variant="outline" size="icon" onClick={stopCamera} className="rounded-full h-12 w-12 shrink-0 hover:bg-destructive hover:text-white hover:border-destructive transition-colors">
+                    <Button variant="outline" size="icon" onClick={stopCamera} aria-label={bulkQueue.length > 0 ? "Review scanned cards" : "Close camera"} className="rounded-full h-12 w-12 shrink-0 hover:bg-destructive hover:text-white hover:border-destructive transition-colors">
                       {isBulkMode && bulkQueue.length > 0 ? <Check className="h-5 w-5" /> : <X className="h-5 w-5" />}
                     </Button>
 
                     <div className="flex bg-secondary rounded-full p-1 border border-border overflow-hidden">
                       <Button
                         onClick={() => toggleScanMode("manual")}
+                        disabled={autoScanBusy}
+                        aria-pressed={!isAutoScan && !isBulkMode}
                         variant="ghost"
                         className={cn("rounded-full h-10 px-4 text-xs font-semibold transition-all", !isAutoScan && !isBulkMode ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
                       >
@@ -1411,6 +1512,8 @@ export default function ScannerPage() {
                       </Button>
                       <Button
                         onClick={() => toggleScanMode("auto")}
+                        disabled={autoScanBusy}
+                        aria-pressed={isAutoScan && !isBulkMode}
                         variant="ghost"
                         className={cn("rounded-full h-10 px-4 text-xs font-semibold transition-all", isAutoScan && !isBulkMode ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
                       >
@@ -1418,6 +1521,8 @@ export default function ScannerPage() {
                       </Button>
                       <Button
                         onClick={() => toggleScanMode("bulk")}
+                        disabled={autoScanBusy}
+                        aria-pressed={isBulkMode}
                         variant="ghost"
                         className={cn("rounded-full h-10 px-4 text-xs font-semibold transition-all", isBulkMode ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
                       >
@@ -1426,7 +1531,7 @@ export default function ScannerPage() {
                     </div>
 
                     {!isAutoScan ? (
-                      <Button onClick={captureCard} disabled={!cameraReady} className="h-12 w-12 rounded-full shrink-0 ring-1 ring-border ring-offset-2 ring-offset-card disabled:opacity-40">
+                      <Button onClick={captureCard} disabled={!cameraReady || autoScanBusy} aria-label="Scan card" className="h-12 w-12 rounded-full shrink-0 ring-1 ring-border ring-offset-2 ring-offset-card disabled:opacity-40">
                         <Camera className="h-5 w-5" />
                       </Button>
                     ) : (
@@ -1438,7 +1543,17 @@ export default function ScannerPage() {
                 </div>
 
                 {isBulkMode && (
-                  <div className="mt-4 text-center">
+                  <div className="mt-4 flex flex-wrap justify-center gap-2">
+                    {bulkQueue.length > 0 && (
+                      <Button variant="outline" disabled={autoScanBusy || bulkQueue.length >= MAX_BULK_SIZE} onClick={() => {
+                        setBulkQueue((prev) => {
+                          const last = prev.at(-1);
+                          return last && prev.length < MAX_BULK_SIZE ? [...prev, last] : prev;
+                        });
+                      }}>
+                        Add another copy
+                      </Button>
+                    )}
                     <Button
                       onClick={stopCamera}
                       className="w-full sm:w-auto min-w-[200px] h-12"
@@ -1574,10 +1689,13 @@ export default function ScannerPage() {
                     <Scan className="h-4 w-4 text-brass" />
                   </div>
                   <div>
-                    <p className="font-serif text-lg leading-snug">Which printing is this?</p>
+                    <p className="font-serif text-lg leading-snug">Choose a card match</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      We identified &ldquo;<span className="font-medium text-foreground">{disambiguationCardName}</span>&rdquo; but not the exact set. Tap the correct version below.
+                      {reviewEvidenceNote ? "Review the local sample" : "Aura read"} &ldquo;<span className="font-medium text-foreground">{disambiguationCardName}</span>&rdquo;. Check the name and artwork, then select the matching card.
                     </p>
+                    {reviewEvidenceNote && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{reviewEvidenceNote}</p>}
+                    {scanEvidence.length > 0 && <p className="mt-2 text-xs text-muted-foreground">OCR observations: {scanEvidence.join(" · ")}. These readings may be wrong; compare the image and printed details before choosing.</p>}
+                    {!reviewEvidenceNote && <p className="mt-2 text-xs text-muted-foreground">Aura could not verify an exact printing from the available evidence.</p>}
                   </div>
                 </div>
 
@@ -1613,7 +1731,8 @@ export default function ScannerPage() {
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={candidate.thumbnailUrl || candidate.imageUrl || undefined}
-                            alt={candidate.setName}
+                            alt={candidate.name}
+                            loading="lazy"
                             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                           />
                         ) : (
@@ -1631,8 +1750,9 @@ export default function ScannerPage() {
 
                       {/* Card Info */}
                       <div className="p-2">
-                        <p className="text-[11px] font-semibold leading-tight line-clamp-2 text-foreground">{candidate.setName}</p>
-                        {(candidate.setCode || candidate.collectorNumber) && (
+                        <p className="text-[11px] font-semibold leading-tight line-clamp-2 text-foreground">{candidate.name}</p>
+                        <p className="text-[10px] text-muted-foreground">{candidate.game === "YUGIOH" ? "Set unverified" : candidate.setName}</p>
+                        {candidate.game !== "YUGIOH" && (candidate.setCode || candidate.collectorNumber) && (
                           <p className="font-mono text-[10px] text-muted-foreground mt-0.5 truncate">
                             {[
                               candidate.setCode ? candidate.setCode.toUpperCase() : null,
@@ -1640,24 +1760,16 @@ export default function ScannerPage() {
                             ].filter(Boolean).join(" · ")}
                           </p>
                         )}
-                        <div className="flex items-center justify-between mt-1 gap-1">
-                          {candidate.rarity && (
-                            <span className="text-[10px] text-muted-foreground truncate">{candidate.rarity}</span>
-                          )}
-                          {/* An unpriced printing says so — inventing "$0.00"
-                              here would make silence look like a valuation. */}
-                          <span className="font-mono text-[11px] font-semibold text-foreground shrink-0">
-                            {formatMarketPrice(candidate.price?.marketPrice) ?? (
-                              <span className="font-normal text-muted-foreground">No price</span>
-                            )}
-                          </span>
-                        </div>
+                        {candidate.game !== "YUGIOH" && candidate.rarity && (
+                          <p className="mt-1 truncate text-[10px] text-muted-foreground">{candidate.rarity}</p>
+                        )}
                       </div>
                     </motion.button>
                   ))}
                 </div>
 
-                {/* Actions */}
+                <CandidatePrices candidates={disambiguationCandidates} />
+
                 {/* In bulk, skipping this card must not discard the queue —
                     resume scanning with everything already identified intact. */}
                 <Button
@@ -1678,6 +1790,8 @@ export default function ScannerPage() {
                 <p className="text-center font-mono text-[11px] uppercase tracking-[0.2em] text-amber-500/80">
                   {scanResultCaption(scanResult.method)}
                 </p>
+                {scanEvidence.length > 0 && <p className="text-center text-xs text-muted-foreground">OCR observations: {scanEvidence.join(" · ")}. Compare these readings with the card before adding it.</p>}
+                {reviewEvidenceNote && <p className="text-center text-xs text-amber-700 dark:text-amber-300">{reviewEvidenceNote}</p>}
 
                 {/* The card itself, entering the archive. The accent is a wash in
                     the card's OWN declared color — MTG mana identity, Pokémon
@@ -1707,46 +1821,31 @@ export default function ScannerPage() {
                 <div className="vault-glass rounded-2xl p-4">
                   <div className="text-center space-y-1">
                     <h3 className={cn(cinzel.className, "text-xl sm:text-2xl leading-tight text-amber-50")}>{scanResult.name}</h3>
-                    <p className="text-sm text-neutral-400">{scanResult.set}</p>
+                    <p className="text-sm text-neutral-400">
+                      {scanResult.game === "YUGIOH"
+                        ? "Set unverified"
+                        : [scanResult.set, scanResult.collectorNumber && `#${scanResult.collectorNumber}`].filter(Boolean).join(" · ")}
+                    </p>
                   </div>
 
-                  <div className="flex items-baseline justify-center gap-2 mt-2">
-                    <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-neutral-400">Market</span>
-                    <span className="font-mono text-xl text-emerald-400">
-                      {formatMarketPrice(scanResult.prices?.marketPrice) ?? (
-                        <span className="text-sm font-normal text-neutral-400">No market data</span>
-                      )}
-                    </span>
-                  </div>
-
-                  {/* Specs grid — GAME / CONFIDENCE / RARITY, all read straight off
-                      scanResult. confidence===0 means "no scorer ran" (a scan
-                      truth-boundary convention, not a claim of 0% certainty), so
-                      it renders as "—" rather than a fabricated-looking 0%. */}
-                  <div className="grid grid-cols-3 gap-2 py-2.5 border-y border-amber-500/15 my-3 text-center text-xs">
+                  <div className="grid grid-cols-2 gap-2 py-2.5 border-y border-amber-500/15 my-3 text-center text-xs">
                     <div className="bg-black/20 p-1.5 rounded-lg border border-amber-500/10">
                       <span className="text-[9px] text-neutral-400 block font-mono uppercase tracking-wide">Game</span>
                       <span className="font-mono font-bold text-amber-300">{scanResult.game}</span>
                     </div>
                     <div className="bg-black/20 p-1.5 rounded-lg border border-amber-500/10">
-                      <span className="text-[9px] text-neutral-400 block font-mono uppercase tracking-wide">Confidence</span>
-                      <span className="font-mono font-bold text-emerald-400">
-                        {scanResult.confidence > 0 ? `${scanResult.confidence}%` : "—"}
-                      </span>
-                    </div>
-                    <div className="bg-black/20 p-1.5 rounded-lg border border-amber-500/10">
                       <span className="text-[9px] text-neutral-400 block font-mono uppercase tracking-wide">Rarity</span>
                       <span className="font-mono font-bold text-amber-300">
-                        {scanResult.rarity?.replace(/_/g, " ") || "—"}
+                        {scanResult.game === "YUGIOH" ? "Unverified" : scanResult.rarity?.replace(/_/g, " ") || "—"}
                       </span>
                     </div>
                   </div>
 
                   {/* Archive context (Phase 5 · Batch 2) — what this card means
                       in the user's own collection. One quiet catalog line. */}
-                  {archiveCaption(scanResult.archive) && (
+                  {archiveCaption(scanResult.archive, scanResult.game !== "YUGIOH") && (
                     <p className="text-center font-mono text-[11px] uppercase tracking-[0.14em] text-neutral-400">
-                      {archiveCaption(scanResult.archive)}
+                      {archiveCaption(scanResult.archive, scanResult.game !== "YUGIOH")}
                     </p>
                   )}
                 </div>
@@ -1817,10 +1916,9 @@ export default function ScannerPage() {
                     className="text-center font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground"
                   >
                     Archive · {postAddArchive.totalCards} {postAddArchive.totalCards === 1 ? "card" : "cards"}
-                    {formatMarketPrice(scanResult.prices?.marketPrice) &&
-                      ` · +${formatMarketPrice(scanResult.prices?.marketPrice)}`}
                   </motion.p>
                 )}
+                <CardMarket key={scanResult.id} cardId={scanResult.id} game={scanResult.game} compact localFixture={scanResult.name.startsWith("LOCAL FIXTURE ·")} />
               </motion.div>
             )}
 
@@ -1832,7 +1930,7 @@ export default function ScannerPage() {
                     <h3 className="font-serif text-xl">Bulk scan complete</h3>
                     <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground mt-0.5">{bulkQueue.length} cards identified</p>
                   </div>
-                  <Button variant="outline" size="sm" onClick={resetScan}>
+                  <Button variant="outline" size="sm" onClick={resetScan} disabled={isAdding}>
                     <RotateCcw className="h-4 w-4 mr-2" /> Discard All
                   </Button>
                 </div>
@@ -1856,7 +1954,7 @@ export default function ScannerPage() {
                       <div className="flex-1 min-w-0">
                         <h4 className="font-medium text-sm truncate">{card.name}</h4>
                         <p className="text-xs text-muted-foreground truncate">
-                          {card.set} · {card.game}
+                          {card.game === "YUGIOH" ? "Set unverified" : card.set} · {card.game}
                           {/* Quiet ownership chip — the card was already held
                               before this bulk session (Phase 5 · Batch 2). */}
                           {card.archive?.inCollection && (
@@ -1865,13 +1963,7 @@ export default function ScannerPage() {
                         </p>
                       </div>
 
-                      <span className="font-mono text-sm shrink-0">
-                        {formatMarketPrice(card.prices?.marketPrice) ?? (
-                          <span className="font-normal text-muted-foreground">No market data</span>
-                        )}
-                      </span>
-
-                      <Button variant="ghost" size="icon" onClick={() => removeFromBulkQueue(i)} className="shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10">
+                      <Button variant="ghost" size="icon" onClick={() => removeFromBulkQueue(i)} disabled={bulkSaveStarted} aria-label={`Remove ${card.name} from this batch`} className="shrink-0 text-muted-foreground hover:text-destructive hover:bg-destructive/10">
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     </div>

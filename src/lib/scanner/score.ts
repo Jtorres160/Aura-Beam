@@ -16,6 +16,7 @@ import {
   assessIdentitySignals,
   calculateEvidenceMass,
   calculateEvidenceCoverage,
+  foldName,
   normalizeRarity,
   type CandidatePrinting,
   type EvidenceCoverage,
@@ -95,8 +96,15 @@ export class HeuristicScorer implements Scorer {
 
     let decision: Decision;
 
-    if (printings.length === 1) {
-      console.log(`[Scanner] Exactly one printing exists — no disambiguation needed.`);
+    const foldedName = foldName(cardName);
+    const fuzzyYugioh = printings.length > 0 && printings.every(
+      (printing) => printing.game === "YUGIOH" && (!foldedName || foldName(printing.name) !== foldedName),
+    );
+    if (fuzzyYugioh) {
+      // Comparing artwork within one fuzzy provider hit cannot verify identity.
+      decision = disambiguateDecision(printings);
+    } else if (printings.length === 1) {
+      console.log("[Scanner] Candidate search returned one printing.");
       decision = acceptDecision(printings[0], "single-printing");
     } else if (printings.length === 0) {
       decision = fallbackCard

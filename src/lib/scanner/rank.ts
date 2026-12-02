@@ -17,7 +17,7 @@ import {
   disambiguateDecision,
   groupByIllustration,
 } from "@/lib/scanner/decision";
-import { type LearningRuleInfo, pickArtGroupByVision, type VisionResult } from "@/lib/scanner/visual";
+import { type LearningRuleInfo, pickArtGroupByVision } from "@/lib/scanner/visual";
 
 // ─── Max candidate images sent to AI for visual comparison ────────────────
 // Max images to send to the vision model (detail: low = 85 tokens each, 150 = ~12,750 tokens, $0.0019)

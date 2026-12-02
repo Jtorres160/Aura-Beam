@@ -30,6 +30,8 @@ import {
 import { matchFingerprint } from "@/lib/scanner/fingerprint-match";
 import { runFingerprintShadow, shouldRunFingerprintShadow } from "@/lib/scanner/fingerprint-shadow";
 import { extractBottomStrip, extractCardFields } from "@/lib/scanner/extract";
+import { readScanInput } from "@/lib/scanner/scan-input";
+import { fixtureForImage } from "@/lib/scanner/local-fixtures";
 import { fetchAllPrintings } from "@/lib/scanner/candidates";
 import { scorer } from "@/lib/scanner/score";
 import { buildFailureTelemetry, buildScanTelemetry, type FingerprintShadow } from "@/lib/scanner/telemetry";
@@ -37,7 +39,10 @@ import { getArchiveContext } from "@/lib/scanner/archive-context";
 import { persistPrinting } from "@/lib/cards/persist-printing";
 import { serializeSavedCard } from "@/lib/cards/serialize-card";
 import type { DisambiguationCandidate } from "@/types/card";
-import { checkScanBurst, SCAN_DAILY_LIMIT, startOfUtcDay } from "@/lib/rate-limit";
+import { checkScanBurst, secondsUntilUtcReset } from "@/lib/rate-limit";
+import { reserveScanAttempt } from "@/lib/scanner/scan-budget";
+import { hasPrintingConflict, rankReviewCandidates, verifyScanDecision } from "@/lib/scanner/verify-decision";
+import { normalizeGame } from "@/lib/search/identity";
 import { reportScanFailure } from "@/lib/observability/scan-report";
 
 // Two OCR passes + a possible vision comparison + card-DB fetches can
@@ -79,65 +84,72 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { "Retry-After": String(burst.retryAfterSeconds) } }
       );
     }
-    // cardId != null: only SAVED scans count against the daily cap. Telemetry
-    // rows for disambiguation/not-found attempts have cardId null and must not
-    // tighten the limit (same semantics as before those rows existed).
-    const scansToday = await runStage("database", () => timed("rateLimitMs", () => dbRetry(() =>
-      prisma.scanHistory.count({
-        where: { userId: session.user.id, cardId: { not: null }, createdAt: { gte: startOfUtcDay() } },
-      })
-    )));
-    if (scansToday >= SCAN_DAILY_LIMIT) {
-      return NextResponse.json(
-        { success: false, stage: "rate-limit", message: "You've reached today's scan limit. It resets at midnight UTC." },
-        { status: 429 }
-      );
-    }
-
-    // The body carries a base64 image — this is not a free JSON.parse.
-    const body = await runStage("parse", () => timed("parseMs", () => req.json()));
-    const { image, game, isAutoScan } = body;
-
-    if (!image) {
-      // Also unpersisted before 5.14.3. A request that reached us carrying no
-      // image is a real, measured parse failure, and it is worth being able to
-      // see: a client bug that silently stops attaching images would otherwise
-      // look exactly like users simply not scanning.
+    const parsed = await timed("parseMs", () => readScanInput(req));
+    if (!parsed.ok) {
       await persistAttempt(session.user.id, "error:parse", JSON.stringify(buildFailureTelemetry({
         stage: "parse",
-        errorMessage: "No image provided from scanner",
-        game,
-        isAutoScan: Boolean(isAutoScan),
+        errorMessage: parsed.message,
         timings,
       })), startedAt);
-      return NextResponse.json({ success: false, stage: "parse", message: "No image provided from scanner" }, { status: 400 });
+      return NextResponse.json({ success: false, stage: "parse", message: parsed.message }, { status: parsed.status });
+    }
+    const { imageUrl, game, isAutoScan, stripTop } = parsed.input;
+
+    const fixture = await fixtureForImage(imageUrl);
+    if (fixture) {
+      if (game && game !== fixture.game) {
+        return NextResponse.json({ success: false, stage: "parse", message: "This local sample belongs to another game. Select All or its matching game." }, { status: 422 });
+      }
+      const history = await runStage("database", () => prisma.scanHistory.create({
+        data: {
+          userId: session.user.id,
+          confidence: 0,
+          matchMethod: "local-fixture-review",
+          ocrText: JSON.stringify({ fixture: true, evidence: "Exact bytes of Aura's generated local sample; no OCR or catalog provider was consulted." }),
+          processingTime: Date.now() - startedAt,
+        },
+      }));
+      return NextResponse.json({
+        success: true,
+        fixture: true,
+        requiresDisambiguation: true,
+        cardName: fixture.name,
+        scanId: history.id,
+        candidates: [{ ...fixture, isBestMatch: false }],
+        evidenceNote: "Local sample: exact image bytes matched. No live recognition, printing verification, or market quote was performed. Review this synthetic card before saving.",
+      });
     }
 
     if (!process.env.OPENAI_API_KEY) {
-      return NextResponse.json({ success: false, message: "OpenAI API key is missing. Please add it to your .env file." }, { status: 500 });
+      return NextResponse.json({ success: false, stage: "ocr", message: "Card recognition is temporarily unavailable." }, { status: 503 });
     }
 
-    // Validate image format — must be a proper data URI
-    let imageUrl = image;
-    if (!imageUrl.startsWith("data:image/")) {
-      imageUrl = `data:image/jpeg;base64,${imageUrl}`;
+    if (req.signal.aborted) return new NextResponse(null, { status: 499 });
+    const now = new Date();
+    const allowance = await runStage("database", () => timed("rateLimitMs", () => reserveScanAttempt(userId!, now)));
+    if (allowance === "missing") {
+      return NextResponse.json({ success: false, message: "Sign in again to scan cards." }, { status: 401 });
+    }
+    if (allowance === "limited") {
+      return NextResponse.json(
+        { success: false, stage: "rate-limit", message: "You've reached today's scan limit. It resets at midnight UTC." },
+        { status: 429, headers: { "Retry-After": String(secondsUntilUtcReset(now)) } },
+      );
     }
 
     // ─── Step 1: OCR — two passes over the same image, in PARALLEL ──────
     // Both depend only on the image, not on each other, so they run together
-    // and the strip pass's round-trip hides behind the full pass rather than
-    // adding one. When the full pass fails or the game turns out to be Yugioh
-    // the strip result is simply discarded — a fraction of a cent, versus
-    // seconds of added latency on every scan if run serially.
+    // and the strip pass's round-trip overlaps the full pass. An explicit
+    // Yu-Gi-Oh selection skips strip OCR. In All mode, retain parallelism
+    // and use the strip result only if the detected game needs it.
     //
     // Order matters now that throttleVision() paces call STARTS (see
     // vision-throttle.ts): the SECOND vision call to acquire absorbs the pacing
-    // gap. Start the full pass FIRST so that gap lands on the non-critical
-    // strip pass (whose result isn't awaited until after the candidate fetch),
-    // keeping the critical-path full pass — and single-scan latency — untouched.
-    const extractionPromise = extractCardFields(imageUrl);
-    const stripPromise = extractBottomStrip(imageUrl);
+    // gap. Start the full pass first so the strip read absorbs that delay.
+    const extractionPromise = extractCardFields(imageUrl, req.signal);
+    const stripPromise = game === "YUGIOH" ? null : extractBottomStrip(imageUrl, stripTop, req.signal);
     const extraction = await timed("ocrMs", () => extractionPromise);
+    if (req.signal.aborted) return new NextResponse(null, { status: 499 });
     if (!extraction.ok) {
       // 404 = OCR worked but saw no card; anything else = the OCR call failed.
       const stage: FailureStage = extraction.status === 404 ? "no-card" : "ocr";
@@ -172,14 +184,29 @@ export async function POST(req: NextRequest) {
       reportScanFailure(stage, new Error(extraction.message), {
         game, isAutoScan: Boolean(isAutoScan), timings,
       });
-      return NextResponse.json({ success: false, stage, message: extraction.message }, { status: extraction.status });
+      return NextResponse.json(
+        { success: false, stage, message: extraction.message },
+        { status: extraction.status, headers: extraction.status === 429 ? { "Retry-After": "10" } : undefined },
+      );
     }
 
     const { identifiedCard, cardName, aiGame, manaCost, typeLine, powerToughness } = extraction.fields;
     // Reconciled below by the strip pass, so set/CN are mutable.
     let { setCode, collectorNumber } = extraction.fields;
-    const effectiveGame = game || aiGame;
-    console.log(`[Scanner] Identified: "${cardName}" (${effectiveGame || "unknown game"}) [Set: ${setCode}, CN: ${collectorNumber}, Mana: ${manaCost}, Type: ${typeLine}, PT: ${powerToughness}]`);
+    const detectedGame = normalizeGame(aiGame);
+    if (game && detectedGame && game !== detectedGame) {
+      await persistAttempt(session.user.id, "no-card", JSON.stringify(buildFailureTelemetry({
+        stage: "no-card", game, isAutoScan, timings,
+      })), startedAt);
+      return NextResponse.json({
+        success: false, stage: "no-card",
+        message: "The card appears to be from another game. Select All or the matching game and try again.",
+      }, { status: 422 });
+    }
+    const effectiveGame = game || detectedGame || aiGame;
+    if (process.env.NODE_ENV === "development") {
+      console.log(`[Scanner] OCR candidate: "${cardName}" (${effectiveGame || "unknown game"})`);
+    }
 
     // ─── Step 1c: Reconcile the bottom-strip OCR pass (Phase 3) ────────
     // The strip pass re-read the set/collector strip at high detail; merge it
@@ -193,8 +220,10 @@ export async function POST(req: NextRequest) {
       identity: { name: reading(cardName, 0.85, "ocr-full") },
       printing: {},
     };
-    if (usesSetCnEvidence(effectiveGame)) {
+    let printingConflict = false;
+    if (stripPromise && usesSetCnEvidence(effectiveGame)) {
       const strip = await stripPromise;
+      printingConflict = hasPrintingConflict(effectiveGame, { setCode, collectorNumber }, strip);
       const reconciled = reconcileSetCn({ setCode, collectorNumber }, strip);
       if (reconciled.setCode !== setCode || reconciled.collectorNumber !== collectorNumber) {
         console.log(`[Scanner] Strip OCR reconciled set/CN: [${setCode || "∅"}, ${collectorNumber || "∅"}] -> [${reconciled.setCode || "∅"}, ${reconciled.collectorNumber || "∅"}]`);
@@ -231,7 +260,12 @@ export async function POST(req: NextRequest) {
     // still observed in shadow telemetry below, but for serving it behaves
     // exactly as a miss: memory must never override stronger live evidence.
     const memoryWouldServe = Boolean(
-      memoryHit && memoryServeEligible(memoryHit) && memoryHit.memory.confidence / 100 >= modeThreshold
+      !printingConflict && memoryHit && memoryServeEligible(memoryHit) && memoryHit.memory.confidence / 100 >= modeThreshold
+      && verifyScanDecision({
+        action: "accept",
+        printing: printingFromMemory(memoryHit),
+        confidence: memoryHit.memory.confidence / 100,
+      }, { name: cardName, collectorNumber, conflict: false }, []).action === "accept"
     );
     if (RECOGNITION_MEMORY_SERVE && memoryHit && memoryWouldServe) {
       // Rebuild the accepted printing from Aura's own Card row — no provider.
@@ -332,7 +366,11 @@ export async function POST(req: NextRequest) {
 
     // ─── Step 4: Gate and respond ──────────────────────────────────────
     // Auto-scan saves without a review screen, so it demands more confidence.
-    const decision: Decision = gateDecision(scored.decision, Boolean(isAutoScan), scored);
+    const decision = rankReviewCandidates(verifyScanDecision(
+      gateDecision(scored.decision, isAutoScan, scored),
+      { name: cardName, collectorNumber, conflict: printingConflict },
+      printings,
+    ), { setCode, collectorNumber, conflict: printingConflict });
 
     // The failure path has always logged timings; the SUCCESS path only wrote
     // them to the DB, so a healthy-but-slow scan was invisible in the terminal —

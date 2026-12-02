@@ -73,6 +73,9 @@ const VISION_429_MAX_WAIT_MS = 4_000;
 const VISION_429_TOTAL_WAIT_MS = 10_000;
 
 function is429(err: any): boolean {
+  // A depleted account balance is permanent until billing changes. Waiting
+  // for a per-minute token refill only delays an honest unavailable result.
+  if (err?.code === "credit_balance_exhausted" || err?.code === "insufficient_quota") return false;
   return err?.status === 429 || err?.code === "rate_limit_exceeded";
 }
 

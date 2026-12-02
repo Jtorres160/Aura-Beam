@@ -3,6 +3,7 @@ import { dbRetry, prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { METHOD_CONFIDENCE } from "@/lib/scanner/decision";
 import { fetchPrintingById, type PrintingLookupResult } from "@/lib/scanner/candidates";
+import { fixtureById } from "@/lib/scanner/local-fixtures";
 import type { CandidatePrinting } from "@/lib/scanner/evidence";
 import { withSelection, withSelectionAttempt, type SelectionAttemptFailure } from "@/lib/scanner/telemetry";
 import { getArchiveContext } from "@/lib/scanner/archive-context";
@@ -130,7 +131,9 @@ export async function POST(req: NextRequest) {
     // because a provider failure was collapsed into null and rendered as
     // "Could not verify the selected card. Please scan again." — a 404 asserting
     // the card isn't real, told to someone who just picked it off our own grid.
-    let lookup = await fetchPrintingWithRetry(game, externalId);
+    let lookup: PrintingLookupResult = fixtureById(externalId, game)
+      ? { status: "found", card: fixtureById(externalId, game)! }
+      : await fetchPrintingWithRetry(game, externalId);
 
     // Provider still dark after the retry → serve the card from our own DB if
     // an earlier scan already persisted this exact printing.

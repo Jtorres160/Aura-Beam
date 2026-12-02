@@ -79,6 +79,16 @@ describe("throttleVision — span attribution", () => {
     );
     assert.equal((spans as VisionCallSpans | null)?.attempts, 1, "non-429 must not retry");
   });
+
+  test("an exhausted account balance is not retried as a refillable 429", async () => {
+    let attempts = 0;
+    let spans: VisionCallSpans | null = null;
+    const exhausted = Object.assign(new Error("No credits remaining"), { status: 429, code: "credit_balance_exhausted" });
+    await assert.rejects(throttleVision(async () => { attempts++; throw exhausted; }, (s) => { spans = s; }),
+      (err: unknown) => err === exhausted);
+    assert.equal(attempts, 1);
+    assert.equal((spans as VisionCallSpans | null)?.backoffMs, 0);
+  });
 });
 
 describe("throttleVision — instrumentation cannot affect the result", () => {
