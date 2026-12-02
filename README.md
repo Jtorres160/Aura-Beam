@@ -59,6 +59,8 @@ CI runs the same checks on Node 24. The full advisory list still needs review wi
 
 The [November 19 release report](docs/scanner-v2/RELEASE-REPORT.md) and [release checklist](docs/scanner-v2/RELEASE-CHECKLIST.md) record the earlier candidate and its open gates. The [December 1 local verification](docs/scanner-v2/LOCAL-RC-VERIFICATION-2026-12-01.md) separates the exercised fixture flow from provider and external release gates. Follow the checklist for staging migration, backup and restore, authenticated database tests, physical iPhone Safari and Android Chrome validation, benchmark labeling, and rollback rehearsal. Do not infer production readiness from local tests or a successful CI build.
 
+The [current public release gate record](docs/scanner-v2/PUBLIC-RELEASE-STATUS-2026-12-01.md) lists the verified local checks, blocked external gates, and next actions. Public release remains NO-GO.
+
 ## Architecture
 
 Scanner capture and UI live under `src/components/scanner` and `src/app/(app)/scanner`. The scan API and recognition pipeline are in `src/app/api/scanner` and `src/lib/scanner`. Collection writes are in `src/lib/collections`; the schema is in `prisma/schema.prisma`. Product and scanner design notes are in `docs/aura-knowledge` and `docs/scanner-v2`.

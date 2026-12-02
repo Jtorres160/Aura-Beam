@@ -2,10 +2,13 @@
 
 **December 1 status: NO-GO.** The staging P0 and physical-device, labeled-accuracy, and operations P1 gates remain blocked pending access or independently verified data. Use the [release evidence run sheet](./RELEASE-EVIDENCE-TEMPLATE.md) to record the candidate SHA, owners, commands, results, and evidence links. Local checks do not close these boxes.
 
+The [current public release gate record](./PUBLIC-RELEASE-STATUS-2026-12-01.md) contains the latest local checks and exact external handoff.
+
 ## Build and staging setup
 
 - [ ] Record the exact pushed candidate revision and CI run for staging. Review both additive SQL migrations, `collection-writes.sql` and `docs/pricing/pricing-schema.sql`, against the target schema. Use Node 24 and install from the lockfile with npm ci. Run Prisma generate and validate, TypeScript, npm run lint, npm test, npm run build, and npm audit.
 - [ ] Set staging HTTPS and OAuth callback URLs. Configure NEXTAUTH_URL or AUTH_URL, NEXTAUTH_SECRET, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, DATABASE_URL, DIRECT_URL, OPENAI_API_KEY, and CRON_SECRET with staging credentials. Enable Sentry and verify a test event without raw images or request bodies. Use POKEMON_TCG_API_KEY where configured for the live provider. Set RESEND_API_KEY and the configured sender and recipient if email and contact are in scope.
+- [ ] Run the read-only staging configuration shape check with staging variables loaded: `node --import ./test/register.mjs scripts/release-config-preflight.mjs https://<staging-host>`. A passing shape check does not verify secret validity or the deployment.
 - [ ] Keep DEV_AUTH_BYPASS and DEV_AUTH_BYPASS_ALLOW_REMOTE_DB off. Keep NEXT_PUBLIC_SCANNER_RECTIFY, FINGERPRINT_SHADOW_ENABLED, RECOGNITION_MEMORY_SERVE, and fresh matching rollout flags off until validated. Preserve the existing staged catalog configuration only after comparing catalog coverage and fallbacks. NEXT_PUBLIC flags are build-time values.
 - [ ] Verify the production target's allow-listed host, OAuth redirect, secure cookies, model quota, and sender domain. Run the application against staging fixtures throughout pre-release verification.
 
