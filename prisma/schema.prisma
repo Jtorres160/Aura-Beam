@@ -509,6 +509,7 @@ model Notification {
 // ─── Organization ───────────────────────────────────────────────────
 
 model Folder {
+  entryIds  String[] @default([])
   id        String   @id @default(cuid())
   userId    String
   name      String
@@ -525,6 +526,7 @@ model Folder {
 }
 
 model Deck {
+  cards     Json     @default("[]")
   id        String   @id @default(cuid())
   userId    String
   name      String

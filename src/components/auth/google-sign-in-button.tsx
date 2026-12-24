@@ -1,5 +1,6 @@
 "use client";
 
+import { destination } from "@/lib/magic/destination";
 import { signIn } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -11,10 +12,6 @@ import { cn } from "@/lib/utils";
  * the ONLY path that completes a sign-in, so it is defined once and reused
  * rather than copied per page — three divergent copies of the one working door
  * is how one of them quietly rots.
- *
- * Behaviour is exactly what the login and register pages each inlined before:
- * `signIn("google", { callbackUrl: "/scanner" })`. This component is presentation
- * only; it does not touch the provider configuration in src/auth.ts.
  */
 export function GoogleSignInButton({
   className,
@@ -27,7 +24,7 @@ export function GoogleSignInButton({
     <Button
       variant="outline"
       className={cn("w-full h-11 rounded-xl font-medium text-sm", className)}
-      onClick={() => signIn("google", { callbackUrl: "/scanner" })}
+      onClick={() => signIn("google", { callbackUrl: destination(window.location.search) })}
       type="button"
     >
       <svg className="h-5 w-5 mr-2" viewBox="0 0 24 24">

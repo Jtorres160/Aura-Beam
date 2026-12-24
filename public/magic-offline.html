@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>
+    Offline search | Aura
+  </title>
+  <style>
+    body {
+      background: #091618;
+      color: white;
+      max-width: 680px;
+      margin: auto;
+      padding: 20px;
+      font: 16px system-ui;
+    }
+    a,
+    summary {
+      color: #98ebcd;
+    }
+    select,
+    input,
+    details {
+      padding: 12px;
+      background: #112526;
+      color: white;
+      border: 0;
+      border-radius: 8px;
+      margin: 4px 0;
+      font: inherit;
+    }
+    input {
+      width: 100%;
+      box-sizing: border-box;
+    }
+    p {
+      white-space: pre-line;
+      line-height: 1.55;
+    }
+  </style>
+  <h1>Aura · Offline search</h1>
+  <a href="/search">Reconnect to Aura</a>
+  <p>Downloaded card data only. Prices may be outdated.</p>
+  <input type="search" placeholder="Search by card name" aria-label="Card name" />
+  <select aria-label="Type">
+    <option value="">All types</option>
+    <option>Creature</option>
+    <option>Instant</option>
+    <option>Land</option>
+    <option>Artifact</option>
+    <option>Sorcery</option>
+    <option>Enchantment</option>
+    <option>Planeswalker</option>
+    <option>Battle</option>
+  </select>
+  <p role="status">Opening catalog…</p>
+  <main></main>
+  <script>
+    const statusLine = document.querySelector("[role=status]");
+    const input = document.querySelector("input"),
+      select = document.querySelector("select"),
+      main = document.querySelector("main");
+    async function openReader() {
+      const source = await caches.match("/magic-index.js");
+      if (!source) throw new Error();
+      const worker = new Worker(URL.createObjectURL(await source.blob()));
+      let seq = 0;
+      function search() {
+        worker.postMessage({ filters: { q: input.value, type: select.value }, seq: ++seq });
+      }
+      input.oninput = select.onchange = search;
+      worker.onmessage = ({ data }) => {
+        if (data.seq !== seq) return;
+        statusLine.textContent = data.total
+          ? data.found +
+            " matches · Downloaded " +
+            data.date +
+            (data.found > 175 ? " · Showing first 175" : "")
+          : "Download the Magic catalog in Search while online.";
+        main.replaceChildren();
+        for (const card of data.cards || []) {
+          const row = document.createElement("details"),
+            title = document.createElement("summary"),
+            text = document.createElement("p");
+          title.textContent = card.name + " " + card.cost;
+          text.textContent = [
+            card.type,
+            card.set.toUpperCase() + " #" + card.number,
+            card.text,
+            card.usd ? "Regular USD " + card.usd : "No USD quote",
+          ].join("\n");
+          row.append(title, text);
+          main.append(row);
+        }
+      };
+      search();
+    }
+    openReader().catch(() => {
+      statusLine.textContent = "Reconnect and download the catalog again.";
+    });
+  </script>
+</html>

@@ -5,7 +5,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const { pipeline } = await import("@huggingface/transformers");
 const sample = JSON.parse(readFileSync(path.join(__dirname, "sample.json"), "utf8"));
 const CROPDIR = path.join(__dirname, "crops");
-const scorePath = path.join(__dirname, "score.js");
 
 const MODEL_ID = "Xenova/trocr-small-printed";
 console.error("loading", MODEL_ID, "...");

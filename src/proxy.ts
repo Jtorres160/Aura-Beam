@@ -13,12 +13,12 @@ export default auth((req) => {
   const isLoggedIn = Boolean(req.auth?.user?.id) || isDevAuthBypassEnabled();
   const isAuthPage = req.nextUrl.pathname.startsWith("/login") || req.nextUrl.pathname.startsWith("/register");
   
-  const protectedRoutes = ["/dashboard", "/insights", "/collection", "/scanner", "/settings", "/watchlist", "/search", "/admin"];
+  const protectedRoutes = ["/home","/news","/rules","/decks","/trades","/dashboard", "/insights", "/collection", "/scanner", "/settings", "/watchlist", "/search", "/admin"];
   const isProtectedRoute = protectedRoutes.some(route => req.nextUrl.pathname.startsWith(route));
 
   if (isAuthPage) {
     if (isLoggedIn) {
-      return NextResponse.redirect(new URL("/scanner", req.url));
+      return NextResponse.redirect(new URL("/home", req.url));
     }
     return null;
   }

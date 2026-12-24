@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
-import { getPokemonCardById, formatPokemonCard } from "@/lib/services/pokemon";
+import { fetchPrintingById, fetchPrintingByIdAcrossGames } from "@/lib/scanner/candidates";
+import { persistPrinting } from "@/lib/cards/persist-printing";
+import { normalizeGame } from "@/lib/search/identity";
 
 export async function POST(req: NextRequest) {
   try {
@@ -11,77 +13,50 @@ export async function POST(req: NextRequest) {
     }
     const userId = session.user.id;
 
-    const body = await req.json();
-    const { cardId } = body;
-
-    if (!cardId) {
-      return NextResponse.json({ success: false, message: "Card ID is required" }, { status: 400 });
+    const body = await req.json().catch(() => null);
+    const cardId = body?.cardId;
+    const game = typeof body?.game === "string" ? normalizeGame(body.game) : null;
+    if (
+      typeof cardId !== "string" ||
+      !cardId ||
+      cardId.length > 128 ||
+      cardId !== cardId.trim() ||
+      (body.game != null && !game)
+    ) {
+      return NextResponse.json({ success: false, message: "Invalid card or game" }, { status: 400 });
     }
 
-    // 1. Smart Upsert Card Logic
     let card = await prisma.card.findFirst({
-      where: {
-        OR: [{ id: cardId }, { externalId: cardId }],
-      },
+      where: { ...(game && { game }), OR: [{ id: cardId }, { externalId: cardId }] },
     });
-
     if (!card) {
-      // It's a live API card, let's fetch it and insert it locally
-      const externalCard = await getPokemonCardById(cardId);
-      if (!externalCard) {
-        return NextResponse.json({ success: false, message: "Card not found in local DB or external API" }, { status: 404 });
+      const lookup = game
+        ? await fetchPrintingById(game, cardId)
+        : await fetchPrintingByIdAcrossGames(cardId);
+      if (lookup.status === "provider_unavailable") {
+        return NextResponse.json(
+          { success: false, message: `${lookup.label} is temporarily unavailable. Try again later.` },
+          { status: 503 },
+        );
       }
-
-      const formatted = formatPokemonCard(externalCard);
-      card = await prisma.card.create({
-        data: {
-          externalId: formatted.externalId,
-          name: formatted.name,
-          game: formatted.game,
-          setName: formatted.setName,
-          rarity: formatted.rarity,
-          imageUrl: formatted.imageUrl,
-          thumbnailUrl: formatted.thumbnailUrl,
-        },
-      });
-
-      await prisma.cardPrice.create({
-        data: {
-          cardId: card.id,
-          marketPrice: formatted.price.marketPrice,
-        },
-      });
+      if (lookup.status === "not_found") {
+        return NextResponse.json({ success: false, message: "Card not found" }, { status: 404 });
+      }
+      card = await persistPrinting(lookup.card);
     }
 
-    const localCardId = card.id;
-
-    // 2. Add to Watchlist
-    const existingEntry = await prisma.watchlist.findUnique({
-      where: {
-        userId_cardId: {
-          userId,
-          cardId: localCardId,
-        },
-      },
+    const key = { userId, cardId: card.id };
+    const added = await prisma.watchlist.upsert({
+      where: { userId_cardId: key },
+      update: {},
+      create: key,
     });
-
-    if (existingEntry) {
-      return NextResponse.json({ success: true, message: "Card is already on your watchlist" });
-    }
-
-    const added = await prisma.watchlist.create({
-      data: {
-        userId,
-        cardId: localCardId,
-      },
-    });
-
-    return NextResponse.json({ success: true, data: added, message: "Card added to watchlist" }, { status: 201 });
+    return NextResponse.json(
+      { success: true, data: added, message: "Card added to watchlist" },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("Error adding to watchlist:", error);
-    return NextResponse.json(
-      { success: false, message: "Failed to add to watchlist" },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, message: "Failed to add to watchlist" }, { status: 500 });
   }
 }

@@ -17,13 +17,14 @@ export type LineValuation = {
   values: Value;
   pricedCopies: number;
   missingCopies: number;
+  finishRange?: { low: number; high: number; currency: string };
   lots: { lot: ValuationLot; estimates: MarketQuote[] }[];
 };
 
 function chooseEstimates(lot: HoldingLot, quotes: MarketQuote[]) {
   const selected = new Map<string, MarketQuote>();
   // Prefer condition-/grade-specific direct feeds. Ties use recency.
-  const ranks = ["Scrydex", "TCG API · TCGplayer", "TCGplayer via Pokémon TCG API", "Scryfall", "PriceCharting"];
+  const ranks = ["Scrydex", "TCG API · TCGplayer", "TCGplayer via TCGdex", "TCGplayer via Pokémon TCG API", "Scryfall", "PriceCharting", "PokeInvest"];
   const ordered = [...quotes].sort((a, b) => {
     const ar = ranks.indexOf(a.source);
     const br = ranks.indexOf(b.source);
@@ -70,6 +71,15 @@ export function valueHoldings(
     const values: Value = {};
     const game = (games[market?.identity.game ?? holding.card.game] ??= {});
     const line: LineValuation = { values, pricedCopies: 0, missingCopies: 0, lots: [] };
+    // Show the possible raw prices separately. An unconfirmed finish never enters totals.
+    if (market?.identity.game === "POKEMON" && lots.length === 1 && !lots[0].variant && !lots[0].grader) {
+      const { variants, quotes } = market.data;
+      const prices = variants.flatMap(({id}) => chooseEstimates({...lots[0], variant:id},quotes))
+        .filter(item => item.currency === "USD" && item.market !== null).map(item => item.market!);
+      if (prices.length && prices.length === variants.length) {
+        line.finishRange = { low:Math.min(...prices), high:Math.max(...prices), currency:"USD" };
+      }
+    }
     for (const lot of lots) {
       const estimates = lot.variant ? chooseEstimates(lot, market?.data.quotes ?? []) : [];
       line.lots.push({ lot, estimates });

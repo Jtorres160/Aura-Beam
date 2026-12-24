@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/auth";
 import { checkPricingBurst } from "@/lib/rate-limit";
-import { getCardPricing, getPricingHistory, loadPriceTargets, resolvePriceIdentity } from "@/lib/pricing/store";
+import { getCardPricing, getPricingHistory, includeSales, readPriceCache, loadPriceTargets, resolvePriceIdentity } from "@/lib/pricing/store";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth();
@@ -23,6 +23,11 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const identity = await resolvePriceIdentity(id, query.get("game"));
     if (!identity) return NextResponse.json({ message: "Printing unavailable." }, { status: 404 });
     const [target] = await loadPriceTargets([identity]);
+    const variant = query.get("variant");
+    if (variant && identity.game === "POKEMON") {
+      const { cached } = await readPriceCache([target]);
+      includeSales(target, cached, [variant]);
+    }
     const data = range === null ? await getCardPricing(target, salesDays)
       : await getPricingHistory(target, range === "all" ? null : Number(range), undefined, true);
     return NextResponse.json({ data }, { headers: { "Cache-Control": "private, no-store" } });

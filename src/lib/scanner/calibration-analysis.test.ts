@@ -25,7 +25,6 @@ import {
   reading,
   EVIDENCE_WEIGHTS,
   type CandidatePrinting,
-  type EvidenceSignal,
   type EvidenceSignalType,
   type GameId,
   type ScanEvidence,

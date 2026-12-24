@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { salesAdapter } from "@/lib/pricing/pokemon-sales";
 import { ProviderError } from "@/lib/providers/http";
 import { historySeries, snapshotChanges, summarizeSales } from "@/lib/pricing/analytics";
 import {
   DAY, gradeFor, isCondition, isGrader, priceIdentity, variantLabel,
-  type CardPricing, type PricingIdentity, type ProviderQuotes, type Sale,
+  type CardPricing, type HistoricObservation, type PricingIdentity, type ProviderQuotes, type Sale,
 } from "@/lib/pricing/model";
 import { cacheKey, priceAdapters, PriceSourceError, type PricingAdapter } from "@/lib/pricing/providers";
 
@@ -45,6 +46,17 @@ export async function loadPriceTargets(identities: PricingIdentity[], db = prism
 }
 
 type PriceTarget = Awaited<ReturnType<typeof loadPriceTargets>>[number];
+
+export function includeSales(target: PriceTarget, cached: Map<string, ProviderQuotes>, variants: string[]) {
+  const dex = target.adapters.find(a => a.id === "tcgdex");
+  if (!dex) return;
+  const proofs = cached.get(cacheKey(target.identity, dex))?.variants ?? [];
+  for (const proof of proofs) {
+    if (!variants.includes(proof.id)) continue;
+    const adapter = salesAdapter(target.identity, proof);
+    if (adapter) target.adapters.push(adapter);
+  }
+}
 
 async function takeBudget(adapter: PricingAdapter, db: PricingDatabase) {
   const day = new Date(new Date().toISOString().slice(0, 10));
@@ -123,7 +135,7 @@ async function refresh(identity: PricingIdentity, adapter: PricingAdapter, key: 
     const updated = await db.$transaction(async (tx) => {
       const write = await tx.pricingCache.updateMany({
         where: { key, lease },
-        data: { data, checkedAt: now, lease: null, refreshAt: new Date(+now + adapter.refreshMs) },
+        data: { data, checkedAt: now, lease: null, refreshAt: new Date(+now + (result.partial ? 3_600_000 : adapter.refreshMs)) },
       });
       if (!write.count) return false;
       const observed = result.quotes.filter((item) => item.market !== null &&
@@ -159,10 +171,16 @@ export function refreshAdapter(identity: PricingIdentity, adapter: PricingAdapte
   return lookup;
 }
 
-export async function readPriceCache(targets: PriceTarget[], db = prisma, now = Date.now()) {
+export async function readPriceCache(targets: PriceTarget[], db = prisma, now = Date.now(), quotesOnly = false) {
   const byKey = new Map(targets.flatMap(({ identity, adapters }) =>
     adapters.map((adapter) => [cacheKey(identity, adapter), adapter] as const)));
-  const rows = byKey.size ? await db.pricingCache.findMany({ where: { key: { in: [...byKey.keys()] } } }) : [];
+  const keys = [...byKey.keys()];
+  // Collection valuation needs quotes only. Leave potentially large sales and chart payloads in Postgres.
+  const rows = !keys.length ? [] : quotesOnly
+    ? await db.$queryRaw<{key:string; data:Prisma.JsonValue; checkedAt:Date|null; refreshAt:Date}[]>`
+        SELECT "key", "checkedAt", "refreshAt", "data" - 'sales' - 'history' AS data
+        FROM "pricing_cache" WHERE "key" IN (${Prisma.join(keys)})`
+    : await db.pricingCache.findMany({ where: { key: { in: keys } } });
   const cached = new Map<string, ProviderQuotes>();
   for (const row of rows) {
     const adapter = byKey.get(row.key)!;
@@ -171,6 +189,7 @@ export async function readPriceCache(targets: PriceTarget[], db = prisma, now = 
     const data = storedQuotes(row.data);
     if (!data) continue;
     cached.set(row.key, {
+      partial: data.partial,
       variants: data.variants,
       sales: data.sales,
       history: data.history,
@@ -200,8 +219,13 @@ export function mergeTarget(target: PriceTarget, cached: Map<string, ProviderQuo
     quotes.push(...value.quotes);
     sales.push(...(value.sales ?? []));
   }
+  // Avoid presenting two updates of the same TCGplayer feed as independent quotes.
+  const current = quotes.filter(q => q.source.startsWith("TCGplayer via ") && !q.stale && q.market !== null);
+  const filtered = quotes.filter(q => !q.source.startsWith("TCGplayer via ") || !current.some(other =>
+    other.variant === q.variant && other.currency === q.currency && other.condition === q.condition &&
+    (q.stale || (other.sourceUpdatedAt ?? other.observedAt) > (q.sourceUpdatedAt ?? q.observedAt))));
   return { variants: [...options.values()].filter((option) => !ambiguous.has(option.id)),
-    quotes: quotes.filter((quote) => !ambiguous.has(quote.variant)),
+    quotes: filtered.filter((quote) => !ambiguous.has(quote.variant)),
     sales: sales.filter((sale) => !ambiguous.has(sale.variant)) };
 }
 
@@ -234,7 +258,12 @@ export async function getPricingHistory(target: PriceTarget, days: number | null
     const { cached } = await readPriceCache([historyTarget], db);
     return [...cached.values()].flatMap((data) => data.history ?? []).filter((point) => !cutoff || Date.parse(point.at) >= +cutoff);
   };
-  const [observations, remote] = await Promise.all([local, historyTarget.adapters.length ? getRemote() : []]);
+  const supplemental = target.adapters.filter(a => a.id === "pokeinvest");
+  const [observations, remote, extra] = await Promise.all([local, historyTarget.adapters.length ? getRemote() : ([] as HistoricObservation[]),
+    supplemental.length ? readPriceCache([{identity:target.identity,adapters:supplemental}], db) : null]);
+  for (const result of extra?.cached.values() ?? []) {
+    remote.push(...(result.history ?? []).filter(point => !cutoff || Date.parse(point.at) >= +cutoff));
+  }
   return historySeries([...remote, ...observations.map((row) => ({
     at: row.day.toISOString(), quotes: row.quotes as unknown as ProviderQuotes["quotes"],
   }))]);
@@ -314,7 +343,17 @@ export async function getCardPricing(target: PriceTarget, days: number, db = pri
     identity, variants: [...options.values()],
     quotes: market.quotes.map((point) => ({ ...point, changes: snapshotChanges(point, history) })),
     sales: summarizeSales(qualifying, days, now), recentSales: qualifying.slice(0, 60),
-    unavailable: adapters.some((adapter) => !cached.has(cacheKey(identity, adapter))),
+    priorGrades: history.flatMap(series => {
+      const last = series.points.at(-1);
+      if (!last || series.source !== "PokeInvest" || !series.grader || !series.grade ||
+          market.quotes.some(q => q.variant === series.variant && q.currency === series.currency &&
+            q.grader === series.grader && q.grade === series.grade && q.market !== null && !q.stale)) return [];
+      return [{variant:series.variant,currency:series.currency,grader:series.grader,grade:series.grade,...last}];
+    }),
+    unavailable: adapters.some(adapter => {
+      const response = cached.get(cacheKey(identity, adapter));
+      return !response || response.partial;
+    }),
   };
 }
 

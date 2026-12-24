@@ -140,7 +140,7 @@ export async function GET(req: NextRequest) {
             temperature: 0.3,
           });
           hintContent = hintResponse.choices[0]?.message?.content?.trim() || hintContent;
-        } catch (e) {
+        } catch {
           console.warn(`[Analyzer] Could not generate AI hint for "${card.name}", using default.`);
         }
       }

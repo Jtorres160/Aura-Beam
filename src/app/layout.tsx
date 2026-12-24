@@ -6,20 +6,16 @@ import { AppSessionProvider } from "@/components/providers/session-provider";
 import { CookieConsent } from "@/components/cookie-consent";
 import "./globals.css";
 
-// The Collector's Instrument type system:
-// serif does the talking (headings, card names, prices),
-// sans does the working (UI, body),
-// mono does the measuring (set numbers, grades, telemetry).
-const instrumentSans = Instrument_Sans({
-  variable: "--font-sans",
-  subsets: ["latin"],
-  display: "swap",
+const display = Instrument_Serif({
+  variable:"--font-display",
+  weight:"400",
+  style:["normal","italic"],
+  subsets:["latin"],
+  display:"swap"
 });
 
-const instrumentSerif = Instrument_Serif({
-  variable: "--font-serif",
-  weight: "400",
-  style: ["normal", "italic"],
+const instrumentSans = Instrument_Sans({
+  variable: "--font-sans",
   subsets: ["latin"],
   display: "swap",
 });
@@ -32,11 +28,11 @@ const splineSansMono = Spline_Sans_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "Aura — AI Trading Card Scanner",
+    default: "Aura — Trading Card Archive & Deck Builder",
     template: "%s | Aura",
   },
   description:
-    "The fastest way to identify and value your trading cards. Scan Pokémon, Magic: The Gathering, and Yu-Gi-Oh! cards instantly with AI-powered recognition and live market pricing.",
+    "Scan and organize your trading cards, compare prices, and playtest Magic decks. Aura supports Magic: The Gathering, Pokémon, and Yu-Gi-Oh! cards.",
   keywords: [
     "trading cards",
     "card scanner",
@@ -49,7 +45,7 @@ export const metadata: Metadata = {
   ],
   authors: [{ name: "Aura" }],
   openGraph: {
-    title: "Aura — AI Trading Card Scanner",
+    title: "Aura — Trading Card Archive & Deck Builder",
     description: "Scan, identify, and value your trading cards instantly.",
     type: "website",
   },
@@ -66,7 +62,7 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fafaf7" },
-    { media: "(prefers-color-scheme: dark)", color: "#141311" },
+    { media: "(prefers-color-scheme: dark)", color: "#091618" },
   ],
 };
 
@@ -78,7 +74,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${instrumentSans.variable} ${instrumentSerif.variable} ${splineSansMono.variable} h-full antialiased`}
+      className={`${instrumentSans.variable} ${display.variable} ${splineSansMono.variable} h-full antialiased`}
       data-scroll-behavior="smooth"
       suppressHydrationWarning
     >

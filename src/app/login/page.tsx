@@ -1,8 +1,10 @@
 "use client";
 
+import {Wordmark} from "@/components/landing/aura-mark";
 import Link from "next/link";
+import { destination } from "@/lib/magic/destination";
 import { motion } from "framer-motion";
-import { Sparkles, Mail, ArrowRight, Loader2, AlertCircle } from "lucide-react";
+import { Mail, ArrowRight, Loader2, AlertCircle } from "lucide-react";
 import { signIn } from "next-auth/react";
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -70,7 +72,7 @@ export default function LoginPage() {
       const result = await signIn("credentials", {
         email,
         password,
-        callbackUrl: "/scanner",
+        callbackUrl: destination(window.location.search),
         redirect: false,
       });
 
@@ -113,9 +115,7 @@ export default function LoginPage() {
           {/* Logo */}
           <div className="flex flex-col items-center mb-8">
             <Link href="/" className="flex items-center gap-2 mb-6">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl gradient-bg">
-                <Sparkles className="h-5 w-5 text-white" />
-              </div>
+              <Wordmark/>
             </Link>
             <h1 className="text-2xl font-bold">Welcome back</h1>
             <p className="text-sm text-muted-foreground mt-1">Sign in to your Aura account</p>

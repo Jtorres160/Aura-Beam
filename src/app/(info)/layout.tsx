@@ -13,7 +13,7 @@ export default function InfoLayout({
       <div className="absolute bottom-[20%] right-[-5%] h-[500px] w-[500px] rounded-full bg-purple-500/5 blur-[130px] pointer-events-none" />
       
       <LandingNav />
-      <main className="flex-grow pt-28 pb-20 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full z-10">
+      <main className="flex-grow pt-12 pb-20 px-4 sm:px-6 lg:px-8 max-w-4xl mx-auto w-full z-10">
         {children}
       </main>
       <LandingFooter />

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     const session = await auth();
     if (!session?.user?.id) {
@@ -10,6 +10,14 @@ export async function GET() {
     }
     const userId = session.user.id;
 
+    const card = req.nextUrl.searchParams.get("card");
+    if (card) {
+      const data = await prisma.watchlist.findMany({
+        where: { userId, OR: [{ cardId: card }, { card: { externalId: card } }] },
+        select: { cardId: true },
+      });
+      return NextResponse.json({ success: true, data }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     const watchlist = await prisma.watchlist.findMany({
       where: { userId },
       include: {

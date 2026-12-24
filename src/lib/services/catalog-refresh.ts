@@ -25,7 +25,6 @@ import {
   setNeedsSync,
   classifyFailure,
   errMsg,
-  sleep,
   type CatalogSyncDb,
 } from "@/lib/services/catalog-sync";
 import {

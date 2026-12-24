@@ -146,7 +146,8 @@ function fakeDb(opts: {
  * loosening four separate deepEqual calls. See the PARITY note at the top.
  */
 function assertCatalogParity(local: CandidatePrinting, live: CandidatePrinting) {
-  const { types: _liveTypes, ...liveResolution } = live;
+  const liveResolution = { ...live };
+  delete liveResolution.types;
   const { types: localTypes, ...localResolution } = local;
   assert.deepEqual(localResolution, liveResolution);
   assert.equal(localTypes, undefined, "a local hit must not fabricate a type answer");

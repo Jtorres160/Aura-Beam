@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useSession } from "next-auth/react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Heart, Sparkles, TrendingUp, TrendingDown, Trash2, Loader2, ArrowRight } from "lucide-react";
+import { Heart, Sparkles, Trash2, Loader2, ArrowRight } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -101,10 +101,8 @@ export default function WatchlistPage() {
           <p className="text-muted-foreground mb-8 max-w-sm">
             Search the global catalog and tap the heart icon to start tracking card prices.
           </p>
-          <Link href="/search">
-            <Button className="gradient-bg text-white border-0 h-11 px-8 rounded-xl font-medium shadow-lg shadow-aura-purple/20">
-              Search Cards <ArrowRight className="h-4 w-4 ml-2" />
-            </Button>
+          <Link href="/search?mode=all" className="tool-action">
+            Search cards <ArrowRight className="h-4 w-4" />
           </Link>
         </motion.div>
       )}
@@ -130,6 +128,7 @@ export default function WatchlistPage() {
 // Subcomponent to manage local state for alerts
 function WatchlistItemCard({ item, index, onRemove, removingId }: { item: any, index: number, onRemove: (id: string) => void, removingId: string | null }) {
   const card = item.card;
+  const href = `/cards/${encodeURIComponent(card.id)}?game=${card.game}`;
   const [alertAbove, setAlertAbove] = useState(item.alertAbove || "");
   const [alertBelow, setAlertBelow] = useState(item.alertBelow || "");
   const [alertEnabled, setAlertEnabled] = useState(item.alertEnabled !== false);
@@ -174,7 +173,7 @@ function WatchlistItemCard({ item, index, onRemove, removingId }: { item: any, i
         <CardContent className="p-5">
           <div className="flex gap-4 mb-4">
             {/* Image */}
-            <div className="w-24 sm:w-28 shrink-0 rounded-lg overflow-hidden border border-border/50 bg-black/20 shadow-md">
+            <Link href={href} aria-label={`Open ${card.name}`} className="w-20 sm:w-28 shrink-0 rounded-lg overflow-hidden border border-border/50 bg-black/20 shadow-md">
               {(card.imageUrl || card.thumbnailUrl) ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img src={card.imageUrl || card.thumbnailUrl} alt={card.name} className="w-full h-auto object-cover" />
@@ -183,12 +182,14 @@ function WatchlistItemCard({ item, index, onRemove, removingId }: { item: any, i
                   <Sparkles className="h-6 w-6 text-aura-purple/40" />
                 </div>
               )}
-            </div>
+            </Link>
 
             {/* Info */}
             <div className="flex-1 flex flex-col min-w-0 py-1">
-              <div className="flex items-start justify-between mb-1">
-                <h3 className="font-bold text-lg truncate leading-tight pr-2">{card.name}</h3>
+              <div className="flex flex-wrap gap-1 items-start justify-between mb-1">
+                <h3 className="font-bold text-lg leading-tight">
+                  <Link className="hover:text-brass" href={href}>{card.name}</Link>
+                </h3>
                 <Badge variant="outline" className={`text-[10px] uppercase shrink-0 ${gameColors[card.game] || ''}`}>
                   {card.game}
                 </Badge>
@@ -214,6 +215,7 @@ function WatchlistItemCard({ item, index, onRemove, removingId }: { item: any, i
                   variant="ghost" 
                   size="icon" 
                   className="h-8 w-8 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 rounded-lg"
+                  aria-label={`Remove ${card.name} from watchlist`}
                   onClick={() => onRemove(card.id)}
                   disabled={removingId === card.id}
                 >

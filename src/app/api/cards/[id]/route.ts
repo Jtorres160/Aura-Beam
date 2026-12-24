@@ -1,20 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getPokemonCardById, formatPokemonCard } from "@/lib/services/pokemon";
-import { getScryfallCardById, formatScryfallCard } from "@/lib/services/scryfall";
-import { getYugiohCardById, formatYugiohCard } from "@/lib/services/yugioh";
+import { fetchPrintingById, fetchPrintingByIdAcrossGames } from "@/lib/scanner/candidates";
+import { normalizeGame } from "@/lib/search/identity";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
 
+    const rawGame = req.nextUrl.searchParams.get("game");
+    const game = normalizeGame(rawGame);
+    if (rawGame && !game)
+      return NextResponse.json({ success: false, message: "Unknown game" }, { status: 400 });
+
     // 1. Try to find the card in our local database first (by ID or externalId)
     const localCard = await prisma.card.findFirst({
       where: {
-        OR: [
-          { id: id },
-          { externalId: id }
-        ]
+        ...(game && { game }),
+        OR: [{ id: id }, { externalId: id }],
       },
       include: {
         prices: true,
@@ -34,50 +36,30 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           take: 400,
           select: { marketPrice: true, recordedAt: true },
         },
-      }
+      },
     });
 
     if (localCard) {
       return NextResponse.json({ success: true, data: localCard });
     }
 
-    // 2. If not found locally, fetch from external APIs in parallel
-    // Since we don't know the game, we query all three. They usually have distinct ID formats.
-    const promises = [
-      getPokemonCardById(id).then(data => data ? formatPokemonCard(data) : null),
-      getScryfallCardById(id).then(data => data ? formatScryfallCard(data) : null),
-      getYugiohCardById(id).then(data => data ? formatYugiohCard(data) : null)
-    ];
-
-    const results = await Promise.allSettled(promises);
-
-    for (const result of results) {
-      if (result.status === "fulfilled" && result.value) {
-        // We found a match in one of the APIs!
-        const cardData = result.value;
-        // Mock the structure to match our DB for the frontend
-        return NextResponse.json({
-          success: true,
-          data: {
-            id: cardData.externalId,
-            ...cardData,
-            prices: cardData.price,
-            // A card we've never stored has no recorded history, and a live
-            // lookup cannot invent one. Empty, explicitly.
-            priceHistory: [],
-          }
-        });
-      }
+    const lookup = game ? await fetchPrintingById(game, id) : await fetchPrintingByIdAcrossGames(id);
+    if (lookup.status === "found") {
+      const card = lookup.card;
+      return NextResponse.json({
+        success: true,
+        data: { ...card, id: card.externalId, prices: card.price, priceHistory: [] },
+      });
     }
-
-    // 3. Not found anywhere
+    if (lookup.status === "provider_unavailable") {
+      return NextResponse.json(
+        { success: false, message: `${lookup.label} is temporarily unavailable.` },
+        { status: 503 },
+      );
+    }
     return NextResponse.json({ success: false, message: "Card not found" }, { status: 404 });
-
   } catch (error) {
     console.error("Error fetching card details:", error);
-    return NextResponse.json(
-      { success: false, message: "Failed to fetch card details" },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, message: "Failed to fetch card details" }, { status: 500 });
   }
 }

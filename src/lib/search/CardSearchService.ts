@@ -38,6 +38,8 @@ export interface CardSearchOptions {
   game?: GameId | null;
   /** Max cards returned after ranking. */
   limit?: number;
+  /** Optional positive matches while slower sources finish. Only the final outcome can establish absence. */
+  onMatches?: (cards: CardSearchResult[]) => void;
 }
 
 const DEFAULT_LIMIT = 40;
@@ -108,10 +110,23 @@ export async function searchCards(options: CardSearchOptions): Promise<SearchOut
   const applicable: SearchProvider[] = REMOTE_PROVIDERS.filter((p) => !game || p.game === game);
   const excluded: SearchProvider[] = REMOTE_PROVIDERS.filter((p) => game !== null && p.game !== game);
 
-  const settled = await Promise.all([
+  const pending = [
     runSource("local", () => searchLocalCards({ parsed, game, limit: LOCAL_FETCH_LIMIT })),
     ...applicable.map((p) => runSource(p.id, () => p.search(parsed))),
-  ]);
+  ];
+  const rank = (cards: CardSearchResult[]) => rankResults(parsed, dedupeByIdentity(cards)).slice(0, limit);
+  const batches: CardSearchResult[][] = [];
+  let completed = 0;
+  const settled = await Promise.all(pending.map(async (request, index) => {
+    const result = await request;
+    batches[index] = result.cards;
+    completed++;
+    if (options.onMatches && result.cards.length && completed < pending.length) {
+      const matches = rank(batches.flat());
+      if (matches.length) options.onMatches(matches);
+    }
+    return result;
+  }));
 
   // Local first: its rows carry our own id and price history, so when the same
   // printing arrives from both, the local copy is the one we keep.
@@ -124,7 +139,7 @@ export async function searchCards(options: CardSearchOptions): Promise<SearchOut
     ...excluded.map((p) => skipped(p.id)),
   ];
 
-  const ranked = rankResults(parsed, dedupeByIdentity(merged)).slice(0, limit);
+  const ranked = rank(merged);
 
   return classifyOutcome(ranked, sources);
 }

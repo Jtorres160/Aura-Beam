@@ -21,6 +21,7 @@ export async function persistPrinting(printing: CandidatePrinting): Promise<Card
     setCode: printing.setCode || null,
     collectorNumber: printing.collectorNumber || null,
     rarity: printing.rarity,
+    ...(printing.types?.length ? { types: printing.types.join(",") } : {}),
     imageUrl: printing.imageUrl,
     thumbnailUrl: printing.thumbnailUrl,
   };

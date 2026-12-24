@@ -1,0 +1,432 @@
+.aura-site {
+  --night: #091618;
+  --mint: #a0f3d2;
+  --paper: #f3f1e8;
+  background: var(--night);
+  color: var(--paper);
+}
+.aura-site h1,
+.aura-site h2 {
+  font:
+    400 clamp(3rem, 5vw, 5rem)/1.03 var(--font-display),
+    Georgia,
+    serif;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.aura-site em {
+  font-weight: 400;
+}
+.site-kicker {
+  font:
+    500 0.69rem/1.5 var(--font-mono),
+    monospace;
+  letter-spacing: 0.17em;
+  text-transform: uppercase;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.moonvale {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  min-height: clamp(550px, 43.5vw, 900px);
+  background: #041013;
+}
+.moonvale-scene,
+.moonvale-scene:after {
+  position: absolute;
+  inset: 0;
+}
+.moonvale-scene {
+  z-index: -1;
+}
+.moonvale-scene img {
+  object-fit: cover;
+  object-position: 62% 29%;
+}
+.moonvale-scene:after {
+  content: "";
+  background:
+    linear-gradient(90deg, #05121470 5%, #05121455 35%, transparent 60%),
+    linear-gradient(transparent 83%, #09161873);
+}
+.moonvale-copy {
+  padding-block: 64px 76px;
+}
+.moonvale .site-kicker,
+.field-guide .site-kicker {
+  color: var(--mint);
+}
+.moonvale .site-kicker:before,
+.field-guide .site-kicker:before {
+  content: "";
+  width: 34px;
+  height: 1px;
+  background: currentColor;
+}
+.moonvale h1 {
+  font-size: clamp(5rem, 7.15vw, 7.9rem);
+  margin: 23px 0 24px;
+  line-height: 0.97;
+  color: #fffcf1;
+}
+.moonvale em {
+  color: var(--mint);
+}
+.hero-intro {
+  font-size: clamp(1.06rem, 1.35vw, 1.28rem);
+  line-height: 1.5;
+  max-width: 24em;
+  color: #d0dcda;
+}
+.hero-actions,
+.hero-actions a {
+  display: flex;
+  align-items: center;
+}
+.hero-actions {
+  gap: 32px;
+  margin-top: 34px;
+  font-size: 0.97rem;
+  font-weight: 600;
+}
+.hero-actions a {
+  gap: 10px;
+  min-height: 48px;
+}
+.hero-actions .site-cta {
+  border-radius: 100px;
+  gap: 25px;
+  background: var(--mint);
+  color: #082724;
+  padding: 0 25px;
+  height: 54px;
+}
+.hero-actions .site-cta:hover {
+  background: #cdfce6;
+}
+.hero-actions a + a:hover {
+  color: var(--mint);
+}
+.games-ribbon {
+  background: #0b1b1c;
+  border-block: 1px solid #bddece28;
+}
+.games-ribbon .site-wrap,
+.games-ribbon span {
+  display: flex;
+  align-items: center;
+}
+.games-ribbon .site-wrap {
+  min-height: 100px;
+  justify-content: space-between;
+  gap: 20px;
+}
+.games-ribbon .site-kicker {
+  color: #98b4ab;
+}
+.games-ribbon span {
+  gap: 12px;
+  font-family: var(--font-display), serif;
+  font-size: clamp(1.26rem, 1.85vw, 1.8rem);
+}
+.games-ribbon svg {
+  color: #bfa777;
+  stroke-width: 1.4;
+}
+.games-ribbon i {
+  width: 6px;
+  height: 6px;
+  transform: rotate(45deg);
+  border: 1px solid #9e936f;
+}
+.folio {
+  background: var(--paper);
+  color: #102c2a;
+  padding: clamp(56px, 6vw, 96px) 0;
+}
+.folio-head {
+  display: flex;
+  gap: 30px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 48px;
+  flex-wrap: wrap;
+}
+.folio-head em {
+  color: #24705f;
+}
+.folio-tabs {
+  display: flex;
+  gap: 5px;
+  border: 1px solid #153b322d;
+  border-radius: 40px;
+  padding: 5px;
+  max-width: 100%;
+}
+.folio-tabs button {
+  padding: 10px 22px;
+  font-size: 0.97rem;
+  font-weight: 600;
+  border-radius: 30px;
+  transition: background 0.2s;
+}
+.folio-tabs button:hover {
+  background: #14363011;
+}
+.folio-tabs [aria-pressed="true"],
+.folio-tabs [aria-pressed="true"]:hover {
+  background: #103832;
+  color: #f2f7eb;
+}
+.folio-content,
+.field-guide {
+  display: grid;
+  grid-template-columns: 0.84fr 1fr;
+  gap: 8%;
+}
+.folio-illustration {
+  display: grid;
+  place-items: center;
+  background:
+    repeating-radial-gradient(
+      ellipse 47% 60% at 50% 58%,
+      transparent 0 16px,
+      #10645619 17px,
+      transparent 18px
+    ),
+    #d8e5db;
+  min-height: 365px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.folio-card {
+  transform: rotate(-9deg);
+  height: 282px;
+  aspect-ratio: 63/88;
+  position: relative;
+  border-radius: 12px;
+  padding: 9px;
+  border: 4px solid #0b2428;
+  background:
+    linear-gradient(#08252219 45%, #03201dde),
+    url(/moonvale.webp) 79% center/cover;
+  box-shadow:
+    0 20px 24px -8px #0a302f61,
+    5px 5px 0 #a6ac90,
+    8px 8px 0 #163832;
+}
+.folio-card div {
+  border: 1px solid #f6df9c99;
+  height: 100%;
+  border-radius: 6px;
+  padding-bottom: 14px;
+  color: #ffe3ab;
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  flex-direction: column;
+  font:
+    1.8rem/1 var(--font-display),
+    serif;
+}
+.folio-card svg {
+  width: 22px;
+}
+.folio-tools {
+  display: grid;
+}
+.folio-tools a {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  padding: 25px 0;
+  border-top: 1px solid #113e382e;
+}
+.folio-tools a:last-child {
+  border-bottom: 1px solid #113e382e;
+}
+.folio-tools a:hover h3 {
+  color: #207761;
+}
+.folio-tools svg {
+  color: #226454;
+  flex-shrink: 0;
+}
+.folio-tools svg:last-child {
+  margin-left: auto;
+}
+.folio-tools h3 {
+  font-size: 1.32rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.folio-tools p,
+.field-guide details p {
+  color: #49615b;
+  margin-top: 0.32rem;
+  line-height: 1.5;
+}
+.field-guide {
+  padding-block: 90px;
+}
+.field-guide h2 {
+  margin: 15px 0;
+}
+.field-guide details {
+  border-top: 1px solid #ffffff29;
+}
+.field-guide details:last-child {
+  border-bottom: 1px solid #ffffff29;
+}
+.field-guide summary {
+  list-style: none;
+  padding: 22px 0;
+  font-weight: 550;
+  font-size: 1.1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+}
+.field-guide summary::-webkit-details-marker {
+  display: none;
+}
+.field-guide summary svg {
+  flex-shrink: 0;
+  color: var(--mint);
+}
+.field-guide details[open] svg {
+  transform: rotate(45deg);
+}
+.field-guide details p {
+  color: #b6c8c5;
+  margin: 0 0 22px;
+}
+@media (max-width: 1000px) {
+  .moonvale h1 {
+    font-size: 8.4vw;
+  }
+  .hero-intro {
+    width: 42vw;
+  }
+  .moonvale-scene img {
+    object-position: 58% 40%;
+  }
+  .games-ribbon .site-kicker {
+    display: none;
+  }
+  .folio-head {
+    margin-bottom: 26px;
+  }
+  .folio-content,
+  .field-guide {
+    gap: 5%;
+  }
+}
+@media (max-width: 720px) {
+  .moonvale {
+    min-height: 0;
+    align-items: end;
+    display: block;
+    padding-top: clamp(235px, 62vw, 355px);
+  }
+  .moonvale-scene {
+    height: clamp(275px, 76vw, 430px);
+  }
+  .moonvale-scene img {
+    object-position: 87% center;
+  }
+  .moonvale-scene:after {
+    background: linear-gradient(transparent 61%, #041013 100%);
+  }
+  .moonvale-copy {
+    padding: 0 0 44px;
+  }
+  .moonvale h1 {
+    font-size: clamp(3.6rem, 15vw, 5.15rem);
+    margin: 17px 0;
+  }
+  .hero-intro {
+    width: 100%;
+    font-size: 1rem;
+    max-width: 27em;
+  }
+  .hero-actions {
+    gap: 23px;
+    margin-top: 24px;
+    font-size: 0.92rem;
+  }
+  .hero-actions .site-cta {
+    height: 48px;
+    gap: 14px;
+    padding: 0 19px;
+  }
+  .site-kicker {
+    font-size: 0.62rem;
+  }
+  .games-ribbon .site-wrap {
+    min-height: 90px;
+    gap: 4px;
+  }
+  .games-ribbon span {
+    font-size: clamp(0.95rem, 3.7vw, 1.22rem);
+    flex-direction: column;
+    gap: 5px;
+  }
+  .games-ribbon svg {
+    width: 18px;
+    height: 18px;
+  }
+  .games-ribbon i {
+    width: 4px;
+    height: 4px;
+  }
+  .folio-content,
+  .field-guide {
+    display: block;
+  }
+  .folio-head {
+    gap: 20px;
+  }
+  .folio-tabs {
+    width: 100%;
+    gap: 0;
+    padding: 3px;
+  }
+  .folio-tabs button {
+    flex: 1;
+    padding: 9px 5px;
+    font-size: 0.84rem;
+  }
+  .folio-illustration {
+    display: none;
+  }
+  .folio-tools a {
+    gap: 16px;
+  }
+  .folio-tools h3 {
+    font-size: 1.12rem;
+  }
+  .folio-tools p {
+    font-size: 0.92rem;
+  }
+  .field-guide {
+    padding-block: 52px;
+  }
+  .field-guide h2 {
+    margin-bottom: 32px;
+  }
+}
+@media (max-width: 365px) {
+  .hero-actions {
+    gap: 14px;
+    font-size: 0.84rem;
+  }
+  .hero-actions .site-cta {
+    padding-inline: 15px;
+  }
+}

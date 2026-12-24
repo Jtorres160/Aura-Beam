@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { parseHoldingLots, priceIdentity, type HoldingLot, type PricingIdentity } from "@/lib/pricing/model";
-import { loadPriceTargets, mergeTarget, readPriceCache, refreshAdapter } from "@/lib/pricing/store";
+import { includeSales, loadPriceTargets, mergeTarget, readPriceCache, refreshAdapter } from "@/lib/pricing/store";
 import { cacheKey } from "@/lib/pricing/providers";
 import { valueHoldings, type HoldingInput } from "@/lib/pricing/valuation";
 
@@ -19,6 +19,19 @@ export async function getCollectionValuation(holdings: HoldingRow[], db = prisma
   const unique = new Map([...byCard.values()].map((identity) => [identity.key, identity]));
   const targets = await loadPriceTargets([...unique.values()], db);
   const { cached } = await readPriceCache(targets, db);
+  const recorded = new Map<string, Set<string>>();
+  for (const row of holdings) {
+    const key = byCard.get(row.cardId)?.key;
+    if (!key) continue;
+    const variants = recorded.get(key) ?? new Set<string>();
+    for (const lot of parseHoldingLots(row.pricingLots) ?? []) variants.add(lot.variant);
+    recorded.set(key, variants);
+  }
+  for (const target of targets) includeSales(target,cached,[...(recorded.get(target.identity.key) ?? [])]);
+  const extra = targets.map(target => ({identity:target.identity,adapters:target.adapters.filter(a=>a.id==="pokeinvest")}));
+  if (extra.some(target=>target.adapters.length)) {
+    for (const [key,result] of (await readPriceCache(extra,db,Date.now(),true)).cached) cached.set(key,result);
+  }
   const markets = new Map(targets.map((target) => [target.identity.key, { identity: target.identity, data: mergeTarget(target, cached) }]));
   return valueHoldings(
     holdings.map((row) => ({
@@ -82,6 +95,7 @@ export async function refreshCollectionPricing(deadline: number, userId?: string
       FROM "pricing_cache" pc
       WHERE pc."identity" = owned.identity
         AND (pc."key" LIKE '%:scryfall:1'
+          OR (${process.env.PRICING_TCGDEX_ENABLED !== "0"} AND pc."key" LIKE '%:tcgdex:1')
           OR (${process.env.PRICING_POKEMON_LEGACY !== "0"} AND pc."key" LIKE '%:pokemon-tcg:1')
           OR (${process.env.PRICING_SCRYDEX_ENABLED === "1" && Boolean(process.env.SCRYDEX_API_KEY && process.env.SCRYDEX_TEAM_ID)}
             AND pc."key" LIKE '%:scrydex:1')
@@ -91,7 +105,7 @@ export async function refreshCollectionPricing(deadline: number, userId?: string
             AND pc."key" LIKE '%:tcg-api:%'))
     ) schedule ON TRUE
     WHERE (owned."game" = 'MTG'
-      OR (owned."game" = 'POKEMON' AND ${process.env.PRICING_POKEMON_LEGACY !== "0" ||
+      OR (owned."game" = 'POKEMON' AND ${process.env.PRICING_TCGDEX_ENABLED !== "0" || process.env.PRICING_POKEMON_LEGACY !== "0" ||
         (process.env.PRICING_SCRYDEX_ENABLED === "1" && Boolean(process.env.SCRYDEX_API_KEY && process.env.SCRYDEX_TEAM_ID))})
       OR (${process.env.PRICING_PRICECHARTING_ENABLED === "1" && Boolean(process.env.PRICECHARTING_API_TOKEN)}
         AND EXISTS (SELECT 1 FROM "pricing_products" p WHERE p."identity" = owned.identity AND p."provider" = 'pricecharting'))

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import { Sparkles, Mail, ArrowRight, Loader2, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ export default function RegisterPage() {
 }
 
 function RegistrationForm() {
+  const router = useRouter();
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -111,7 +113,7 @@ function RegistrationForm() {
       }
 
       if (data.requiresVerification) {
-        window.location.href = `/verify-email-info?email=${encodeURIComponent(email)}`;
+        router.push(`/verify-email-info?email=${encodeURIComponent(email)}`);
         return;
       }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { motion } from "framer-motion";
 import { ArrowLeft, Sparkles, Heart, Check, Loader2, Library, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { useSession } from "next-auth/react";
 import { addCardToCollection } from "@/lib/collections/add-to-collection";
 import { CardMarket } from "@/components/pricing/card-market";
-import { HoldingEditor, HoldingValuation, valueLabel, type HoldingRecord } from "@/components/pricing/holding-valuation";
+import { ConfirmFinish, HoldingEditor, HoldingValuation, holdingLabel, type HoldingRecord } from "@/components/pricing/holding-valuation";
 import type { LineValuation } from "@/lib/pricing/valuation";
 
 /** One row of the specification block. Rendered only when the field has a
@@ -30,6 +30,9 @@ function Spec({ label, value }: { label: string; value?: string | null }) {
 export default function CardDetailsPage() {
   const params = useParams();
   const router = useRouter();
+  const game = useSearchParams().get("game");
+  const [loadError, setLoadError] = useState("");
+  const [attempt, retry] = useState(0);
   const { data: session, status: sessionStatus } = useSession();
 
   const [card, setCard] = useState<any>(null);
@@ -61,32 +64,35 @@ export default function CardDetailsPage() {
   }, [reloadHolding]);
 
   useEffect(() => {
-    if (!params.id) return;
+    if (!id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const suffix = game ? "?game=" + encodeURIComponent(game) : "";
+    fetch("/api/cards/" + encodeURIComponent(id) + suffix, { signal })
+      .then(async (res) => {
+        const json = await res.json();
+        if (signal.aborted) return;
+        if (res.ok && json.data) setCard(json.data);
+        else if (res.status !== 404) setLoadError(json.message || "Please try again.");
+      })
+      .catch(() => {
+        if (!signal.aborted) setLoadError("Check your connection and try again.");
+      })
+      .finally(() => { if (!signal.aborted) setIsLoading(false); });
+    return () => controller.abort();
+  }, [id, game, attempt]);
 
-    // Fetch Card Details
-    fetch(`/api/cards/${params.id}`)
+  useEffect(() => {
+    if (!userId || !id) return;
+    const controller = new AbortController();
+    fetch("/api/watchlist?card=" + encodeURIComponent(id), { signal: controller.signal })
       .then(res => res.json())
       .then(json => {
-        if (json.success && json.data) {
-          setCard(json.data);
-        }
+        if (!controller.signal.aborted && json.success && json.data.length) setInWatchlist(true);
       })
-      .catch(err => console.error("Failed to fetch card details", err))
-      .finally(() => setIsLoading(false));
-
-    // If logged in, fetch status
-    if (session?.user?.id) {
-      // Check Watchlist
-      fetch(`/api/watchlist`)
-        .then(res => res.json())
-        .then(json => {
-          if (json.success && json.data) {
-            setInWatchlist(json.data.some((w: any) => w.cardId === params.id || w.card?.externalId === params.id));
-          }
-        });
-
-    }
-  }, [params.id, session]);
+      .catch(() => { /* Adding a card that is already watched is safe. */ });
+    return () => controller.abort();
+  }, [id, userId]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -125,7 +131,7 @@ export default function CardDetailsPage() {
       const res = await fetch(`/api/watchlist/add`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cardId: card.id || card.externalId }),
+        body: JSON.stringify({ cardId: card.id || card.externalId, game: card.game }),
       });
       if (res.ok) {
         setInWatchlist(true);
@@ -176,17 +182,22 @@ export default function CardDetailsPage() {
   if (!card) {
     return (
       <div className="p-8 text-center flex flex-col items-center justify-center h-full min-h-[50vh]">
-        <h1 className="font-serif text-2xl mb-2">Card not found</h1>
-        <p className="text-sm text-muted-foreground mb-6">We couldn&rsquo;t find a catalog entry matching this ID.</p>
+        <h1 className="font-serif text-2xl mb-2">{loadError ? "Card details unavailable" : "Card not found"}</h1>
+        <p className="text-sm text-muted-foreground mb-6">{loadError || "We couldn’t find a catalog entry matching this ID."}</p>
+        {loadError && <Button className="mb-3" onClick={() => {
+          setLoadError("");
+          setIsLoading(true);
+          retry(n => n + 1);
+        }}>Retry</Button>}
         <Button onClick={() => router.back()} variant="outline">Go Back</Button>
       </div>
     );
   }
 
   const rarity = card.rarity?.replace(/_/g, " ");
-  // Card.types / Card.subtypes are stored as comma-joined strings.
-  const readList = (raw?: string | null) =>
-    raw?.split(",").map((s) => s.trim()).filter(Boolean).join(" · ") || null;
+  // Live Pokémon types arrive as arrays. Stored tags use comma-separated strings.
+  const readList = (raw?: string | string[] | null) =>
+    (Array.isArray(raw) ? raw : raw?.split(","))?.map((s) => s.trim()).filter(Boolean).join(" · ") || null;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-5xl mx-auto">
@@ -201,12 +212,12 @@ export default function CardDetailsPage() {
       <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-12">
         {/* Left Column: the card object in its archive frame */}
         <motion.div
-          className="md:col-span-5 lg:col-span-4"
+          className="contents md:block md:col-span-5 lg:col-span-4"
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.1 }}
         >
-          <div className="card-frame border border-border bg-muted shadow-[0_24px_48px_-24px_rgba(19,18,16,0.5)]">
+          <div className="card-frame mx-auto w-full max-w-[14rem] md:max-w-none border border-border bg-muted shadow-[0_24px_48px_-24px_rgba(19,18,16,0.5)]">
             {(card.imageUrl || card.thumbnailUrl) ? (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img
@@ -222,18 +233,7 @@ export default function CardDetailsPage() {
             )}
           </div>
 
-          {/* Specification plate — sits under the object like an exhibit label.
-              Every row is a stored Card column, and a row with no value simply
-              doesn't print rather than showing an empty field.
-
-              Note: Card.artist / .types / .subtypes are columns that NOTHING
-              currently populates — no provider extracts them and
-              CandidatePrinting has no such fields (0/131 stored cards have
-              them). Those rows are wired and will light up the moment an
-              importer fills the columns; until then they correctly render
-              nothing. Populating them is the same ticket as the rules-text
-              block: contract fields + extractor work + a re-import backfill. */}
-          <dl className="mt-6 rounded-lg border border-border bg-card px-4 py-1">
+          <dl className="order-last md:mt-6 rounded-lg border border-border bg-card px-4 py-1">
             <Spec label="Set" value={card.setName} />
             <Spec label="Number" value={card.collectorNumber} />
             <Spec label="Rarity" value={rarity} />
@@ -245,7 +245,7 @@ export default function CardDetailsPage() {
 
         {/* Right Column: valuation, recorded history, actions */}
         <motion.div
-          className="md:col-span-7 lg:col-span-8 flex flex-col"
+          className="min-w-0 md:col-span-7 lg:col-span-8 flex flex-col"
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, delay: 0.2 }}
@@ -272,31 +272,8 @@ export default function CardDetailsPage() {
             </Badge>
           </div>
 
-          {/* Foil rule — the screen's single foil moment */}
-          <div className="foil-edge h-px w-24 my-6" />
-
-          <div className="mb-6">
-            <CardMarket key={card.id} cardId={card.id} game={card.game} onLoaded={refreshHolding} localFixture={card.name.startsWith("LOCAL FIXTURE ·")} />
-          </div>
-          {userId && holding && (
-            <section className="mb-6 space-y-3 rounded-lg border border-border bg-card p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-serif text-xl">Collection value</h2>
-                  <p className="text-sm text-muted-foreground">{holding.record.quantity} owned · {valueLabel(holding.line?.values)}</p>
-                </div>
-                <Button variant="outline" size="sm" onClick={() => setEditingHolding((editing) => !editing)}>
-                  {editingHolding ? "Close editor" : "Edit holdings"}
-                </Button>
-              </div>
-              {holding.line && <HoldingValuation line={holding.line} />}
-              {editingHolding && <HoldingEditor key={`${holding.record.id}:${holding.record.pricingRevision}:${holding.record.quantity}`}
-                holding={holding.record} onSaved={async () => { await reloadHolding(); setEditingHolding(false); }} />}
-            </section>
-          )}
-
           {/* Actions */}
-          <div className="mt-auto pt-6 border-t border-border">
+          <div className="mt-4">
             {/* A refused or failed action says so, in place, every time. The
                 screen never shows a saved state it hasn't been told about. */}
             {actionError && (
@@ -311,7 +288,7 @@ export default function CardDetailsPage() {
 
             <div className="flex flex-col sm:flex-row gap-3">
             <Button
-              className="flex-1 h-12"
+              className="sm:flex-1 h-12"
               onClick={handleAddToCollection}
               disabled={addingToCollection || inCollection}
             >
@@ -320,7 +297,7 @@ export default function CardDetailsPage() {
 
             <Button
               variant="outline"
-              className="flex-1 h-12"
+              className="sm:flex-1 h-12"
               onClick={handleAddToWatchlist}
               disabled={addingToWatchlist || inWatchlist}
             >
@@ -328,6 +305,33 @@ export default function CardDetailsPage() {
             </Button>
             </div>
           </div>
+          {/* Foil rule — the screen's single foil moment */}
+          <div className="foil-edge h-px w-24 my-6" />
+
+          <div className="mb-6">
+            <CardMarket key={card.id} cardId={card.id} game={card.game} onLoaded={refreshHolding}
+              preferredVariant={holding?.record.pricingLots[0]?.variant}
+              confirm={holding && !editingHolding && holding.line?.missingCopies
+                ? variant => <ConfirmFinish holding={holding.record} variant={variant} onSaved={reloadHolding} /> : undefined}
+              localFixture={card.name.startsWith("LOCAL FIXTURE ·")} />
+          </div>
+          {userId && holding && (
+            <section className="mb-6 space-y-3 rounded-lg border border-border bg-card p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-serif text-xl">Collection value</h2>
+                  <p className="text-sm text-muted-foreground">{holding.record.quantity} owned · {holdingLabel(holding.line)}</p>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => setEditingHolding((editing) => !editing)}>
+                  {editingHolding ? "Close editor" : "Edit holdings"}
+                </Button>
+              </div>
+              {holding.line && <HoldingValuation line={holding.line} />}
+              {editingHolding && <HoldingEditor key={`${holding.record.id}:${holding.record.pricingRevision}:${holding.record.quantity}`}
+                holding={holding.record} onSaved={async () => { await reloadHolding(); setEditingHolding(false); }} />}
+            </section>
+          )}
+
         </motion.div>
       </div>
     </div>

@@ -19,7 +19,6 @@
 
 import { createRequire } from "node:module";
 import { register } from "node:module";
-import { pathToFileURL } from "node:url";
 
 // The analysis modules are TypeScript with "@/*" imports; reuse the test
 // runner's alias loader rather than maintaining a second resolution scheme.

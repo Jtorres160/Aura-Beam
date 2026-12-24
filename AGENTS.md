@@ -367,3 +367,11 @@ Higher reliability.
 Higher trust.
 
 When forced to choose between looking impressive and being correct, always choose being correct.
+
+---
+
+# Git checkpoints
+
+Before each task, inspect repository boundaries and Git status. Preserve unrelated and preexisting worktree changes. Stage only files owned by the task, including associated documentation and tests. Run relevant tests, then make a focused local commit for each meaningful completed task and record its hash and message. When interrupted, commit a documented partial checkpoint only if ownership is clear, and state what is incomplete. Verify the final worktree status.
+
+Never commit secrets, credentials, environment files, proprietary APKs, protected assets or unapproved datasets. Never force-push or rewrite history. Do not push without separate authorization. Do not initialize another repository without justification and user approval.

@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
+  // Keep the dev toolbar clear of the mobile tab bar and camera close control.
+  devIndicators: process.env.NEXT_PUBLIC_AURA_LOCAL_FIXTURES === "1" ? false : undefined,
   // Native-binary / large server-only deps pulled in transitively by the
   // fingerprint shadow sensor (src/lib/scanner/fingerprint-match.ts →
   // @huggingface/transformers → onnxruntime-node; sharp is used by the index

@@ -27,9 +27,38 @@ export async function GET(req: NextRequest) {
     );
   }
 
+  // Opt-in streaming keeps existing JSON clients and the final search verdict unchanged.
+  if (req.headers.get("accept") === "application/x-ndjson") {
+    const encoder = new TextEncoder();
+    let cancelled = false;
+    const stream = new ReadableStream({
+      start(controller) {
+        function send(message: unknown) {
+          if (!cancelled) controller.enqueue(encoder.encode(JSON.stringify(message) + "\n"));
+        }
+        void searchCards({ query, game, onMatches: (cards) => send({ partial: true, cards }) })
+          .then((outcome) => send({ success: true, ...outcome }))
+          .catch(() => send({ success: false }))
+          .finally(() => {
+            if (!cancelled) controller.close();
+          });
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "application/x-ndjson",
+        "Cache-Control": "private, no-store, no-transform",
+        Vary: "Accept",
+      },
+    });
+  }
+
   try {
     const outcome = await searchCards({ query, game });
-    return NextResponse.json({ success: true, ...outcome });
+    return NextResponse.json({ success: true, ...outcome }, { headers: { Vary: "Accept" } });
   } catch (error: any) {
     // searchCards fault-isolates every source, so reaching here means the
     // search layer itself broke. That is still not "no cards found".

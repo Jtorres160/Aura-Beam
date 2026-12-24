@@ -1,81 +1,127 @@
 "use client";
+import { useState } from "react";
+import Link from "next/link";
+import {
+  ArrowUpRight,
+  ScanLine,
+  LibraryBig,
+  LineChart,
+  ScanSearch,
+  BookOpenText,
+  Newspaper,
+  Layers3,
+  ChartColumn,
+  Dices,
+  Store,
+  Coins,
+  ArrowLeftRight,
+} from "lucide-react";
+import { AuraMark } from "./aura-mark";
 
-import { motion } from "framer-motion";
-
-// The product's actual sequence — the "See How It Works" the hero promises.
-// Folds the former four features (scan, pricing, portfolio, alerts) into one
-// legible narrative: Scan → Identify → Value → Track.
-const steps = [
+const sections = [
   {
-    title: "Scan",
-    description:
-      "Point your camera at any card. Aura reads the printing in real time — no typing, no set codes.",
+    title: "Collect",
+    tools: [
+      [ScanLine, "Identify a card", "Use your camera or a photo, then confirm the printing.", "/scanner"],
+      [
+        LibraryBig,
+        "Organize your binders",
+        "Group cards by set, game, or the ones you’ll never trade.",
+        "/collection",
+      ],
+      [
+        LineChart,
+        "Follow your collection",
+        "Track estimated value over time using saved snapshots.",
+        "/insights",
+      ],
+    ],
   },
   {
-    title: "Identify",
-    description:
-      "OCR and image recognition match the exact printing — down to edition and rarity — in seconds.",
+    title: "Discover",
+    tools: [
+      [
+        ScanSearch,
+        "Find a printing",
+        "Search Magic in seven languages, filter by set or color, and download the offline catalog.",
+        "/search",
+      ],
+      [BookOpenText, "Look up a rule", "Find a Magic ruling by keyword, chapter, or number.", "/rules"],
+      [Newspaper, "Catch up on Magic", "Read stories from MTGGoldfish and EDHREC.", "/news"],
+    ],
   },
   {
-    title: "Value",
-    description:
-      "Live market pricing from TCGPlayer, Scryfall, and more attaches the moment the card is found.",
+    title: "Play",
+    tools: [
+      [Layers3, "Build a deck", "Choose a format, pick printings, and tune your list.", "/decks"],
+      [ChartColumn, "Study your mana curve", "Check your spell costs, colors, and card types.", "/decks"],
+      [Dices, "Play a practice hand", "Shuffle up and try the first few turns of a game.", "/decks"],
+    ],
   },
   {
-    title: "Track",
-    description:
-      "Every card enters your archive. Watch its value move and set alerts so you never miss a trade.",
+    title: "Trade",
+    tools: [
+      [
+        Store,
+        "Compare market prices",
+        "See available quotes from TCGplayer, Cardmarket, Card Kingdom, and Cardhoarder.",
+        "/search",
+      ],
+      [Coins, "Convert prices", "View quotes in your currency using dated ECB rates.", "/search"],
+      [
+        ArrowLeftRight,
+        "Balance a trade",
+        "Compare what you give and receive, down to the finish.",
+        "/trades",
+      ],
+    ],
   },
-];
+] as const;
 
 export function FeaturesSection() {
+  const [index, setIndex] = useState(0);
   return (
-    <section id="features" className="relative py-32">
-      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        {/* Header — left-aligned so the section reads as the instrument's
-            manual, a directional counterpoint to the centered reference
-            sections (Games, FAQ) that follow. */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true, margin: "-100px" }}
-          transition={{ duration: 0.6 }}
-          className="max-w-2xl"
-        >
-          <p className="font-mono text-xs uppercase tracking-[0.24em] text-muted-foreground mb-4">
-            How Aura works
-          </p>
-          <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl tracking-tight">
-            Four steps from camera to catalog
+    <section id="features" className="folio">
+      <div className="site-wrap">
+        <div className="folio-head">
+          <h2>
+            The collector’s <em>toolkit</em>
           </h2>
-        </motion.div>
-
-        {/* Sequence — numbered steps, each opened by a ledger rule with a
-            brass node. The four brass ticks march left→right as the story. */}
-        <ol className="mt-16 grid gap-10 sm:grid-cols-2 lg:mt-20 lg:grid-cols-4 lg:gap-8">
-          {steps.map((step, i) => (
-            <motion.li
-              key={step.title}
-              initial={{ opacity: 0, y: 30 }}
-              whileInView={{ opacity: 1, y: 0 }}
-              viewport={{ once: true, margin: "-80px" }}
-              transition={{ duration: 0.5, delay: i * 0.1 }}
-              className="relative"
-            >
-              {/* Ledger rule + sequence node */}
-              <div className="h-px w-full bg-border" />
-              <div className="absolute left-0 top-0 h-px w-8 bg-brass" />
-
-              <span className="mt-5 block font-mono text-sm text-brass">
-                {String(i + 1).padStart(2, "0")}
-              </span>
-              <h3 className="mt-3 font-serif text-2xl">{step.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                {step.description}
-              </p>
-            </motion.li>
-          ))}
-        </ol>
+          <div className="folio-tabs" role="group" aria-label="Tool categories">
+            {sections.map(({ title }, i) => (
+              <button
+                key={title}
+                aria-pressed={index === i}
+                aria-controls="tools"
+                onClick={() => setIndex(i)}
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="folio-content" id="tools">
+          <div className="folio-illustration" aria-hidden="true">
+            <div className="folio-card">
+              <div>
+                <AuraMark />
+                <span>Aura</span>
+              </div>
+            </div>
+          </div>
+          <div className="folio-tools" aria-live="polite">
+            {sections[index].tools.map(([Icon, title, info, url]) => (
+              <Link key={title} href={url}>
+                <Icon size={25} strokeWidth={1.5} />
+                <div>
+                  <h3>{title}</h3>
+                  <p>{info}</p>
+                </div>
+                <ArrowUpRight size={21} />
+              </Link>
+            ))}
+          </div>
+        </div>
       </div>
     </section>
   );

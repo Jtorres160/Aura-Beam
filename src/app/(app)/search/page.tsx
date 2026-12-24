@@ -5,7 +5,7 @@
 // no longer possible for this screen to say "No cards found" because a card
 // database timed out. That claim now requires every source to have answered.
 
-import { useState, useEffect, useRef } from "react";
+import { Suspense, useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { useSession } from "next-auth/react";
 import { Search as SearchIcon, Sparkles, SlidersHorizontal, Loader2, Heart, Check, Library, AlertTriangle } from "lucide-react";
@@ -16,11 +16,15 @@ import { Button } from "@/components/ui/button";
 import { ViewToggle } from "@/components/ui/view-toggle";
 import Link from "next/link";
 import { addCardToCollection } from "@/lib/collections/add-to-collection";
+import { useSearchUrl } from "@/hooks/use-search-url";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useCardView } from "@/hooks/use-card-view";
 import { CARD_VIEW_KEYS } from "@/lib/ui/card-view";
 import type { GameId } from "@/lib/scanner/evidence";
-import { GAME_SHORT_LABELS } from "@/lib/search/identity";
+import { readSearch } from "@/lib/search/stream";
+import { useSearchParams } from "next/navigation";
+import { MagicSearch } from "@/components/magic/market";
+import { GAME_SHORT_LABELS, normalizeGame } from "@/lib/search/identity";
 import type { CardSearchResult, SearchOutcome, SearchSourceStatus } from "@/lib/search/types";
 
 const gameColors: Record<GameId, string> = {
@@ -85,7 +89,7 @@ function ResultArtwork({
     <div className={`card-frame bg-aura-purple/10 flex items-center justify-center overflow-hidden relative ${className ?? ""}`}>
       {src ? (
         /* eslint-disable-next-line @next/next/no-img-element */
-        <img src={src} alt={card.name} className="w-full h-full object-cover" />
+        <img src={src} alt={card.name} loading="lazy" className="w-full h-full object-cover" />
       ) : (
         <Sparkles className="h-5 w-5 text-aura-purple/40" />
       )}
@@ -141,11 +145,11 @@ function ResultActions({
   addingToWatchlist: string | null;
   addedToWatchlist: Set<string>;
   onAddToCollection: (e: React.MouseEvent, card: CardSearchResult) => void;
-  onAddToWatchlist: (e: React.MouseEvent, cardId: string) => void;
+  onAddToWatchlist: (e: React.MouseEvent, card: CardSearchResult) => void;
   className?: string;
 }) {
   return (
-    <div className={`flex items-center gap-2 ${className ?? ""}`}>
+    <div className={`relative z-10 flex items-center gap-2 ${className ?? ""}`}>
       <Button
         variant="outline"
         size="icon"
@@ -186,7 +190,7 @@ function ResultActions({
             ? "bg-pink-500/10 border-pink-500/50 text-pink-500"
             : "hover:text-pink-500 hover:border-pink-500/50 hover:bg-pink-500/10"
         }`}
-        onClick={(e) => onAddToWatchlist(e, card.id)}
+        onClick={(e) => onAddToWatchlist(e, card)}
         disabled={addingToWatchlist === card.id || addedToWatchlist.has(card.id)}
       >
         {addingToWatchlist === card.id ? (
@@ -215,11 +219,38 @@ function RowError({ message }: { message: string }) {
 }
 
 export default function SearchPage() {
-  const { data: session, status: sessionStatus } = useSession();
-  const [query, setQuery] = useState("");
-  const debouncedQuery = useDebounce(query, 300);
+  return <Suspense fallback={<p className="tool-page">Loading search…</p>}><SearchContent /></Suspense>;
+}
 
-  const [gameFilter, setGameFilter] = useState<GameId | null>(null);
+function SearchContent() {
+  const params = useSearchParams();
+  const magic = params.get("mode") !== "all";
+  function switchMode(all: boolean) {
+    const next = new URLSearchParams();
+    if (all) next.set("mode", "all");
+    const query = params.get("q");
+    if (query) next.set("q", query);
+    window.history.replaceState(null, "", "/search" + (next.size ? "?" + next : ""));
+  }
+  return (
+    <div className="tool-page">
+      <h1 className="tool-title">Search</h1>
+      <div className="tool-tabs">
+        <button aria-pressed={magic} onClick={() => !magic && switchMode(false)}>Magic & markets</button>
+        <button aria-pressed={!magic} onClick={() => magic && switchMode(true)}>All games</button>
+      </div>
+      {magic ? <MagicSearch /> : <GlobalSearch />}
+    </div>
+  );
+}
+
+function GlobalSearch() {
+  const params = useSearchParams();
+  const { data: session, status: sessionStatus } = useSession();
+  const [query, setQuery] = useState(params.get("q") ?? "");
+  const syncUrl = useSearchUrl();
+  const debouncedQuery = useDebounce(query, 180);
+  const [gameFilter, setGameFilter] = useState<GameId | null>(() => normalizeGame(params.get("game")));
   // Same control, same persistence as the collection page — see @/hooks/use-card-view.
   const [view, setView] = useCardView(CARD_VIEW_KEYS.search, "list");
   const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
@@ -241,9 +272,7 @@ export default function SearchPage() {
       return next;
     });
 
-  // Guards against out-of-order responses: a slow request for an earlier query
-  // must never overwrite the results of a later one.
-  const requestSeq = useRef(0);
+  const [attempt, retry] = useState(0);
 
   /** Why a row action can't proceed yet, or null if it can. Never a bare
    *  `return` — a click that does nothing reads as a broken feature. */
@@ -253,7 +282,7 @@ export default function SearchPage() {
     return null;
   };
 
-  const handleAddToWatchlist = async (e: React.MouseEvent, cardId: string) => {
+  const handleAddToWatchlist = async (e: React.MouseEvent, { id: cardId, game }: CardSearchResult) => {
     e.preventDefault();
     e.stopPropagation();
     const blocked = blockedReason();
@@ -265,7 +294,7 @@ export default function SearchPage() {
       const res = await fetch(`/api/watchlist/add`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cardId }),
+        body: JSON.stringify({ cardId, game }),
       });
       if (res.ok) {
         setAddedToWatchlist((prev) => new Set(prev).add(cardId));
@@ -308,48 +337,37 @@ export default function SearchPage() {
   };
 
   useEffect(() => {
-    if (!debouncedQuery.trim()) {
-      setOutcome(null);
-      setRequestFailed(false);
-      setIsLoading(false);
-      return;
-    }
-
-    const seq = ++requestSeq.current;
-    setIsLoading(true);
+    setOutcome(null);
     setRequestFailed(false);
+    setIsLoading(Boolean(query.trim()));
+    if (query !== debouncedQuery) return;
 
-    const params = new URLSearchParams({ q: debouncedQuery });
-    if (gameFilter) params.append("game", gameFilter);
+    const params = new URLSearchParams();
+    if (query.trim()) params.set("q", query);
+    if (gameFilter) params.set("game", gameFilter);
+    syncUrl(new URLSearchParams({ mode: "all", ...Object.fromEntries(params) }));
+    if (!query.trim()) return;
 
-    fetch(`/api/cards?${params.toString()}`)
-      .then((res) => res.json())
-      .then((json) => {
-        if (seq !== requestSeq.current) return; // superseded by a newer query
-        if (json.success) setOutcome(json as SearchOutcome);
-        else setRequestFailed(true);
-      })
-      .catch(() => {
-        if (seq !== requestSeq.current) return;
-        setRequestFailed(true);
-      })
-      .finally(() => {
-        if (seq === requestSeq.current) setIsLoading(false);
-      });
-  }, [debouncedQuery, gameFilter]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    fetch("/api/cards?" + params, { signal, headers: { Accept: "application/x-ndjson" } })
+      .then(res => readSearch(res, cards => {
+        if (!signal.aborted) setOutcome({ status: "results", cards, sources: [] });
+      }))
+      .then(result => { if (!signal.aborted) setOutcome(result); })
+      .catch(() => { if (!signal.aborted) setRequestFailed(true); })
+      .finally(() => { if (!signal.aborted) setIsLoading(false); });
+    return () => controller.abort();
+  }, [query, debouncedQuery, gameFilter, attempt, syncUrl]);
 
-  const cards: CardSearchResult[] = outcome?.cards ?? [];
+  const cards: CardSearchResult[] = query === debouncedQuery ? outcome?.cards ?? [] : [];
   const degraded =
     outcome?.status === "results" && outcome.sources.some((s) => s.availability === "failed");
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6">
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
-        <h1 className="text-2xl sm:text-3xl font-bold">Search Cards</h1>
-        <p className="text-muted-foreground mt-1">Search across the global catalog.</p>
-      </motion.div>
+    <div className="space-y-6">
 
-      <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: 0.1 }}>
+      <motion.div initial={{ opacity: 0, y: 15 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.12 }}>
         <div className="relative">
           <SearchIcon className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
           <Input
@@ -357,7 +375,8 @@ export default function SearchPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="pl-12 pr-12 h-12 rounded-xl text-base glass border-border/50"
-            autoFocus
+            aria-label="Card name"
+            autoFocus={!query}
           />
           {isLoading && (
             <Loader2 className="absolute right-4 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground animate-spin" />
@@ -367,16 +386,17 @@ export default function SearchPage() {
 
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" size="sm" className="rounded-lg text-xs" onClick={() => setGameFilter(null)}>
+          <Button variant={gameFilter ? "outline" : "default"} aria-pressed={!gameFilter} size="sm" className="rounded-lg text-xs" onClick={() => setGameFilter(null)}>
             <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" />
-            All Games
+            Any game
           </Button>
           {GAME_FILTERS.map((g) => (
             <Button
               key={g}
               variant={gameFilter === g ? "default" : "outline"}
               size="sm"
-              className={`rounded-lg text-xs ${gameFilter === g ? "gradient-bg text-white border-0" : ""}`}
+              className="rounded-lg text-xs"
+              aria-pressed={gameFilter === g}
               onClick={() => setGameFilter(gameFilter === g ? null : g)}
             >
               {GAME_SHORT_LABELS[g]}
@@ -387,13 +407,16 @@ export default function SearchPage() {
       </div>
 
       <div className="space-y-2">
+        {isLoading && (
+          <p role="status" className="tool-note">{cards.length ? "Checking other sources…" : "Searching cards…"}</p>
+        )}
         {/* The request itself failed — we know nothing about the catalog. */}
         {!isLoading && requestFailed && (
           <div className="py-16 text-center">
             <AlertTriangle className="h-10 w-10 mx-auto mb-3 text-amber-500/60" />
             <p className="text-sm font-medium">Search is temporarily unavailable</p>
             <p className="text-xs text-muted-foreground mt-1">
-              This is a problem on our side, not a result about your card. Try again shortly.
+              Please try again. Any matches shown may be incomplete.
             </p>
           </div>
         )}
@@ -413,6 +436,10 @@ export default function SearchPage() {
             <SourceList sources={outcome.sources} />
             <p className="text-xs text-muted-foreground mt-4">Try again, or search another source.</p>
           </div>
+        )}
+
+        {!isLoading && (requestFailed || outcome?.status === "provider_unavailable") && (
+          <div className="text-center"><button className="tool-choice" onClick={() => retry(n => n + 1)}>Retry</button></div>
         )}
 
         {/* Every source answered, and none of them had it. A real negative. */}
@@ -448,14 +475,14 @@ export default function SearchPage() {
             moving between the two screens sees one layout, not two. */}
         {view === "grid" && cards.length > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-4 gap-y-6">
-            {cards.map((card, i) => (
+            {cards.map((card) => (
               <motion.div
                 key={card.id}
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.25, delay: Math.min(i, 8) * 0.03 }}
+                transition={{ duration: 0.12 }}
               >
-                <Link href={`/cards/${encodeURIComponent(card.id)}`} className="group block cursor-pointer">
+                <Link href={`/cards/${encodeURIComponent(card.id)}?game=${card.game}`} className="group block cursor-pointer">
                   <ResultArtwork card={card} className="w-full border border-border card-hover">
                     <Badge
                       variant="secondary"
@@ -466,16 +493,15 @@ export default function SearchPage() {
                   </ResultArtwork>
                   <div className="mt-2 px-0.5">
                     <p className="text-sm font-medium truncate">{card.name}</p>
-                    <p className="text-xs text-muted-foreground truncate">
-                      {card.set.name}
-                      {card.collectorNumber ? ` · #${card.collectorNumber}` : ""}
+                    <p className="text-xs text-muted-foreground line-clamp-2">
+                      {card.collectorNumber ? `#${card.collectorNumber} · ` : ""}{card.set.name}
                     </p>
                     <p className="text-xs text-muted-foreground truncate">{card.rarity}</p>
                   </div>
                 </Link>
 
                 {/* Outside the Link: an add must never navigate. */}
-                <div className="mt-1.5 px-0.5 flex items-end justify-between gap-2">
+                <div className="mt-1.5 px-0.5 flex flex-wrap items-end justify-between gap-2">
                   <ResultPrice card={card} align="left" />
                   <ResultActions
                     card={card}
@@ -497,30 +523,30 @@ export default function SearchPage() {
         {/* ─── List: the scannable ledger, unchanged apart from a thumbnail
             large enough to actually recognise the card by. ───────────────── */}
         {view === "list" &&
-          cards.map((card, i) => (
+          cards.map((card) => (
             <motion.div
               key={card.id}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, delay: Math.min(i, 8) * 0.03 }}
+              transition={{ duration: 0.12 }}
             >
-              <Link href={`/cards/${encodeURIComponent(card.id)}`}>
-                <Card className="glass border-border/50 card-hover cursor-pointer overflow-hidden transition-all hover:-translate-y-1">
-                  <CardContent className="p-4 flex items-center gap-4">
+              <Card className="relative glass border-border/50 card-hover overflow-hidden">
+                  <CardContent className="p-3 sm:p-4 flex items-center gap-3">
+                    <Link href={`/cards/${encodeURIComponent(card.id)}?game=${card.game}`} className="flex min-w-0 flex-1 items-center gap-3 after:absolute after:inset-0">
                     {/* Was a fixed 64×96 box, so art was letterboxed and small.
                         Now a true 63:88 frame, wide enough to recognise a
                         printing by its artwork without leaving list mode. */}
                     <ResultArtwork card={card} className="w-16 sm:w-20 shrink-0 shadow-md" />
                     <div className="flex-1 min-w-0">
-                      <p className="font-semibold truncate text-base sm:text-lg">{card.name}</p>
-                      <p className="text-sm text-muted-foreground truncate">
-                        {card.set.name}
-                        {card.collectorNumber ? ` · #${card.collectorNumber}` : ""} · {card.rarity}
+                      <p className="font-semibold line-clamp-2 text-base sm:text-lg">{card.name}</p>
+                      <p className="text-xs sm:text-sm text-muted-foreground line-clamp-2">
+                        {card.collectorNumber ? `#${card.collectorNumber} · ` : ""}{card.set.name} · {card.rarity}
                       </p>
                     </div>
                     <Badge variant="secondary" className={`text-xs shrink-0 hidden sm:inline-flex ${gameColors[card.game]}`}>
                       {GAME_SHORT_LABELS[card.game]}
                     </Badge>
+                    </Link>
                     <div className="shrink-0 flex flex-col items-end gap-2">
                       <ResultPrice card={card} align="right" />
                       <ResultActions
@@ -534,8 +560,7 @@ export default function SearchPage() {
                       />
                     </div>
                   </CardContent>
-                </Card>
-              </Link>
+              </Card>
 
               {/* Sits OUTSIDE the Link so reading why an add failed can't navigate
                   away from the row it belongs to. */}

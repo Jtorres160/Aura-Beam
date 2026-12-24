@@ -91,7 +91,7 @@ export function LiveMetricsDebugOverlay({
   }, [controllerRef]);
 
   return (
-    <div className="absolute bottom-2 left-2 z-20 select-none rounded-md border border-emerald-400/20 bg-black/70 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-emerald-300 backdrop-blur-sm">
+    <div className="pointer-events-none absolute bottom-36 left-2 z-20 select-none rounded-md border border-emerald-400/20 bg-black/70 px-2.5 py-1.5 font-mono text-[10px] leading-tight text-emerald-300 backdrop-blur-sm">
       <div className="mb-0.5 text-[9px] uppercase tracking-wider text-emerald-500/70">live metrics · dev</div>
       {view ? (
         <div className="pointer-events-none">

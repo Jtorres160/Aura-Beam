@@ -53,7 +53,7 @@ export function PricingHistory({ url, variant, currency }: { url: string; varian
 
   useEffect(() => {
     const request = new AbortController();
-    fetch(`${url}&range=${range}`, { signal: request.signal })
+    fetch(`${url}&range=${range}&variant=${encodeURIComponent(variant)}`, { signal: request.signal })
       .then((response) => {
         if (!response.ok) throw new Error();
         return response.json();
@@ -61,9 +61,10 @@ export function PricingHistory({ url, variant, currency }: { url: string; varian
       .then(({ data }) => { setSeries(data); setState("ready"); })
       .catch(() => { if (!request.signal.aborted) setState("failed"); });
     return () => request.abort();
-  }, [range, url]);
+  }, [range, url, variant]);
 
   const available = series.filter((line) => line.variant === variant && line.currency === currency);
+  available.sort((a,b) => b.points.length - a.points.length);
   const defaults = [
     available.find((line) => !line.grader && (line.condition === "NM" || line.condition === null)) ?? available.find((line) => !line.grader),
     available.find((line) => line.grader === "PSA" && line.grade === "10"),
@@ -94,9 +95,10 @@ export function PricingHistory({ url, variant, currency }: { url: string; varian
       </div>
       {state === "loading" && <div className="shimmer h-48 rounded-md border border-border" role="status" aria-label="Loading price history" />}
       {state === "failed" && <p role="status" className="text-sm text-muted-foreground">Price history is temporarily unavailable.</p>}
-      {state === "ready" && !available.length && <p className="text-sm text-muted-foreground">No observations in this range.</p>}
+      {state === "ready" && !available.length && <p className="text-sm text-muted-foreground">No prices were recorded in this period. Try a longer range.</p>}
       {state === "ready" && available.length > 0 && (
         <>
+          {available.some(line => line.source === "PokeInvest") && <p className="text-xs text-muted-foreground">PokeInvest history uses a sales median or the last sale for thinly traded cards. Dates are price observations.</p>}
           <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
             <legend className="mb-2 text-xs text-muted-foreground">Compare up to five series</legend>
             {available.map((line) => (
@@ -111,7 +113,7 @@ export function PricingHistory({ url, variant, currency }: { url: string; varian
           {rows.length > 0 ? (
             <>
               <div className="h-64 min-w-0">
-                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{width:300,height:256}}>
                   <LineChart data={rows} margin={{ top: 12, right: 15, bottom: 0, left: 0 }}>
                     <CartesianGrid stroke="var(--border)" vertical={false} />
                     <XAxis dataKey="date" tickFormatter={shortDate} minTickGap={22} tick={{ fontSize: 10 }} />

@@ -15,6 +15,7 @@
 //
 // Run: node --import ./test/register.mjs --test src/lib/search/search-truth.test.ts
 
+import { readSearch } from "@/lib/search/stream";
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -298,5 +299,43 @@ describe("rankResults — provider recalls, we judge", () => {
   test("cards with no collector number survive a numbered query", () => {
     const cards = [card({ name: "Charizard", game: "POKEMON", collectorNumber: null })];
     assert.equal(rankResults(parseSearchQuery("Charizard 006/165"), cards).length, 1);
+  });
+});
+
+describe("progressive search", () => {
+  function stream(...parts: Uint8Array[]) {
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "application/x-ndjson" } });
+  }
+
+  test("split UTF-8, multiple messages per chunk and final ordering", async () => {
+    const first = card({ name: "Pokémon", game: "POKEMON" });
+    const second = card({ name: "Abra", game: "POKEMON" });
+    const final = classifyOutcome([second, first], []);
+    const bytes = new TextEncoder().encode([
+      JSON.stringify({ partial: true, cards: [first] }),
+      JSON.stringify({ success: true, ...final }),
+      "",
+    ].join("\n"));
+    const split = bytes.indexOf(0xc3) + 1;
+    assert.ok(split > 0);
+    const previews: CardSearchResult[][] = [];
+    const result = await readSearch(stream(bytes.slice(0, split), bytes.slice(split)), cards => previews.push(cards));
+    assert.deepEqual(previews, [[first]]);
+    assert.deepEqual(result.cards, final.cards);
+  });
+
+  test("a dropped search cannot report an empty catalog", async () => {
+    await assert.rejects(readSearch(stream(), () => assert.fail()), /interrupted/);
+    await assert.rejects(readSearch(new Response(null, { status: 503 }), () => assert.fail()), /unavailable/);
+  });
+
+  test("JSON clients retain the original result contract", async () => {
+    const result = await readSearch(Response.json({ success: true, ...classifyOutcome([], []) }), () => assert.fail());
+    assert.equal(result.status, "no_matches");
   });
 });

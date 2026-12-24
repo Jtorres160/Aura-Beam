@@ -29,13 +29,17 @@ export function convertTotalsToUsd(totals: Record<string, number>, rates: Refere
   return Number.isFinite(amount) ? { amount, date: rates.date } : null;
 }
 
-export async function referenceUsdEstimate(totals: Record<string, number>) {
-  if (!Object.keys(totals).some((currency) => currency !== "USD")) return null;
+export async function referenceRates(timeout=4000) {
   try {
-    const response = await fetch(FEED, { signal: AbortSignal.timeout(1_200), next: { revalidate: 3_600 } });
-    const rates = response.ok ? parseReferenceRates(await response.text()) : null;
-    return rates ? convertTotalsToUsd(totals, rates) : null;
+    const response = await fetch(FEED, { signal: AbortSignal.timeout(timeout), next: { revalidate: 3_600 } });
+    return response.ok ? parseReferenceRates(await response.text()) : null;
   } catch {
     return null;
   }
+}
+
+export async function referenceUsdEstimate(totals: Record<string, number>) {
+  if (!Object.keys(totals).some((currency) => currency !== "USD")) return null;
+  const rates = await referenceRates(1200);
+  return rates ? convertTotalsToUsd(totals, rates) : null;
 }

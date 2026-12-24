@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Cinzel } from "next/font/google";
+import { scanOutage } from "@/lib/scanner/scan-outage";
+import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { useSession } from "next-auth/react";
 import { useScannerState } from "@/components/providers/scanning-context";
@@ -84,6 +85,14 @@ function archiveCaption(archive: ArchiveContext | null, setVerified: boolean): s
   return "New to your archive · first from this set";
 }
 
+function ManualCardSearch() {
+  return (
+    <Link href="/search" className="block py-3 text-center text-sm font-medium underline underline-offset-4">
+      Search for the correct card manually
+    </Link>
+  );
+}
+
 function scanResultCaption(method?: string | null): string {
   if (method === "set-cn-verified" || method === "name-cn-total-verified") return "Printing matched";
   if (!method || method === "user-selection") return "Collector selected";
@@ -114,11 +123,6 @@ const SCAN_FRAME_W =
  */
 const GUIDE_W = "w-[min(86%,calc(64svh*5/7))]";
 
-/** Display serif for the "Luxury Vault" scanner theme — scoped to this file
- *  only. The rest of the app's headings stay on Instrument Serif; this is a
- *  deliberate one-screen exception (see globals.css · SCANNER — "Luxury
- *  Vault"), not a system-wide type change. */
-const cinzel = Cinzel({ weight: ["400", "600", "700"], subsets: ["latin"] });
 
 /** Rotating flavor text for the processing state. Purely decorative — like the
  *  read-head sweep it reports "work is happening," never a real stage; the
@@ -503,6 +507,16 @@ export default function ScannerPage() {
             detail: `http ${res.status} · ${Math.round(performance.now() - requestedAt)}ms · ${msg}`,
           });
         }
+        // Stop automatic retries on outages. stopCamera opens review
+        // when there are unsaved cards, keeping the whole batch intact.
+        const outage = scanOutage(res.status, stage, msg, bulkQueue.length);
+        if (outage) {
+          stopCamera();
+          setErrorMessage(outage.message);
+          setErrorStage(stage);
+          setState(outage.screen);
+          return false;
+        }
         if (isBackground) {
           console.log(`[AutoScan] Background scan failed [${stage}]:`, msg);
           reportAutoSkip(msg);
@@ -575,7 +589,7 @@ export default function ScannerPage() {
       }
       return false;
     }
-  }, [selectedGame, isBulkMode, releaseCamera, reportAutoSkip, smartDiagEnabled]);
+  }, [selectedGame, isBulkMode, releaseCamera, reportAutoSkip, smartDiagEnabled, stopCamera, bulkQueue.length]);
 
   const submitImage = useCallback(async (file: Blob, requestedGame = selectedGame) => {
     if (!session?.user?.id) return;
@@ -1181,7 +1195,10 @@ export default function ScannerPage() {
         <button
           type="button"
           onClick={() => smartDiag.export()}
-          className="fixed bottom-3 right-3 z-50 rounded-full border border-emerald-400/40 bg-black/80 px-3 py-1.5 font-mono text-[11px] font-semibold text-emerald-300 shadow-lg backdrop-blur active:scale-95"
+          className={cn(
+            "fixed right-3 z-50 rounded-full border border-emerald-400/40 bg-black/80 px-3 py-1.5 font-mono text-[11px] font-semibold text-emerald-300 shadow-lg backdrop-blur active:scale-95",
+            state === "scanning" ? "bottom-40" : "bottom-20 md:bottom-3"
+          )}
           title="Download aura-smartcapture-debug.json"
         >
           ⤓ Export SmartCapture Diag
@@ -1193,7 +1210,7 @@ export default function ScannerPage() {
       {state !== "scanning" && (
         <div className="p-4 sm:p-6 border-b border-border flex justify-between items-center">
           <div>
-            <h1 className={cn(cinzel.className, "vault-gold-text text-2xl sm:text-3xl tracking-wide")}>Scanner</h1>
+            <h1 className="tool-title">Scanner</h1>
             <p className="text-sm text-muted-foreground mt-1">Identify a card and enter it into your archive.</p>
           </div>
           <SoundToggle sound={scanSound} onChange={setScanSound} />
@@ -1201,7 +1218,7 @@ export default function ScannerPage() {
       )}
 
       {(pendingWrite || storageAvailable === false || storageRecoveryProblem || recoveryNotice) && (
-        <div className="mx-4 mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm" role="status">
+        <div className="mx-4 mt-3 rounded-lg border border-emerald-300/40 bg-amber-500/10 p-3 text-sm" role="status">
           {pendingWrite && (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p>A {pendingWrite.kind === "bulk" ? `${pendingWrite.payload.cardIds.length}-card batch` : "card"} save is awaiting confirmation. Retry this exact save before adding another card.</p>
@@ -1233,15 +1250,15 @@ export default function ScannerPage() {
                     The outer .card-frame keeps the 63:88 aspect untouched: it is
                     the same geometry the live viewfinder guide uses for ROI
                     capture, so only what's drawn INSIDE it changes here. */}
-                <div className={cn("vault-ambient card-frame border border-amber-500/30 bg-card shadow-[0_0_20px_-6px_rgba(212,175,55,0.35)] mb-5 relative", SCAN_FRAME_W)}>
+                <div className={cn("card-frame border border-border bg-card mb-5 relative", SCAN_FRAME_W)}>
                   {/* Corner-bracket reticle — echoes the gold brackets on the
                       live guide frame (see the scanning state) so idle and
                       active read as the same instrument. */}
                   <div className="absolute inset-3">
-                    <div className="absolute top-0 left-0 h-4 w-4 border-t border-l border-amber-400/70 shadow-[0_0_8px_rgba(212,175,55,0.5)]" />
-                    <div className="absolute top-0 right-0 h-4 w-4 border-t border-r border-amber-400/70 shadow-[0_0_8px_rgba(212,175,55,0.5)]" />
-                    <div className="absolute bottom-0 left-0 h-4 w-4 border-b border-l border-amber-400/70 shadow-[0_0_8px_rgba(212,175,55,0.5)]" />
-                    <div className="absolute bottom-0 right-0 h-4 w-4 border-b border-r border-amber-400/70 shadow-[0_0_8px_rgba(212,175,55,0.5)]" />
+                    <div className="absolute top-0 left-0 h-4 w-4 border-t border-l border-brass" />
+                    <div className="absolute top-0 right-0 h-4 w-4 border-t border-r border-brass" />
+                    <div className="absolute bottom-0 left-0 h-4 w-4 border-b border-l border-brass" />
+                    <div className="absolute bottom-0 right-0 h-4 w-4 border-b border-r border-brass" />
                   </div>
                   {/* Focus reticle — drawn hairline, not a filled camera glyph. */}
                   <div className="absolute inset-0 flex items-center justify-center">
@@ -1258,7 +1275,7 @@ export default function ScannerPage() {
                     </svg>
                   </div>
                 </div>
-                <h2 className={cn(cinzel.className, "text-2xl text-amber-200")}>Ready to scan</h2>
+                <h2 className="font-bold text-xl">Ready to scan</h2>
                 {/* Foil rule — this state's single foil moment. (The result state
                     carries its own; the two are mutually exclusive.) */}
                 <div className="foil-edge h-px w-16 my-3" />
@@ -1288,7 +1305,7 @@ export default function ScannerPage() {
                 <Button
                   onClick={() => void startCamera()}
                   disabled={cameraStarting}
-                  className="h-12 px-8 font-semibold text-base w-full max-w-xs bg-gradient-to-r from-amber-600 via-amber-400 to-amber-500 text-neutral-950 hover:from-amber-500 hover:via-amber-300 hover:to-amber-400 shadow-[0_10px_28px_-12px_rgba(212,175,55,0.6)] border-0"
+                  className="h-12 px-8 font-semibold text-base w-full max-w-xs bg-primary text-primary-foreground hover:bg-primary/90 border-0"
                 >
                   <Camera className="h-5 w-5 mr-2" /> {cameraStarting ? "Opening Camera…" : "Open Camera"}
                 </Button>
@@ -1301,7 +1318,7 @@ export default function ScannerPage() {
                   }} />
                 </label>
                 {LOCAL_FIXTURES && (
-                  <div className="mt-4 rounded-lg border border-amber-500/40 p-3 text-center text-xs max-w-sm">
+                  <div className="mt-4 rounded-lg border border-emerald-300/40 p-3 text-center text-xs max-w-sm">
                     <p className="font-semibold">Local samples · synthetic cards</p>
                     <p className="mt-1 text-muted-foreground">Exercise review and collection saves without live recognition or market data.</p>
                     <div className="mt-2 flex flex-wrap justify-center gap-2">
@@ -1346,9 +1363,9 @@ export default function ScannerPage() {
                       error state. */}
                   {isAutoScan && autoSkipNotice && (
                     <div className="pointer-events-none absolute left-1/2 top-14 z-10 -translate-x-1/2">
-                      <div className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1 text-[11px] font-medium text-amber-200/90 shadow-lg backdrop-blur-sm">
+                      <div className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/70 px-3 py-1 text-[11px] font-medium text-emerald-200/90 shadow-lg backdrop-blur-sm">
                         {autoSkipNotice.message}
-                        {autoSkipNotice.count > 1 && <span className="font-mono text-amber-200/60">×{autoSkipNotice.count}</span>}
+                        {autoSkipNotice.count > 1 && <span className="font-mono text-emerald-200/60">×{autoSkipNotice.count}</span>}
                       </div>
                     </div>
                   )}
@@ -1426,11 +1443,11 @@ export default function ScannerPage() {
                     <div className="absolute inset-0 flex items-center justify-center">
                       {/* Guide frame at true trading-card proportions. Aspect kept
                           identical to before — this box drives ROI capture. */}
-                      <div ref={guideRef} className={cn("relative aspect-[2.5/3.5] border border-amber-400/20 rounded-lg transition-all duration-1000", GUIDE_W)}>
-                        <div className="absolute -top-px -left-px w-8 h-8 border-t-2 border-l-2 rounded-tl-lg border-amber-400 shadow-[0_0_12px_rgba(212,175,55,0.7)]" />
-                        <div className="absolute -top-px -right-px w-8 h-8 border-t-2 border-r-2 rounded-tr-lg border-amber-400 shadow-[0_0_12px_rgba(212,175,55,0.7)]" />
-                        <div className="absolute -bottom-px -left-px w-8 h-8 border-b-2 border-l-2 rounded-bl-lg border-amber-400 shadow-[0_0_12px_rgba(212,175,55,0.7)]" />
-                        <div className="absolute -bottom-px -right-px w-8 h-8 border-b-2 border-r-2 rounded-br-lg border-amber-400 shadow-[0_0_12px_rgba(212,175,55,0.7)]" />
+                      <div ref={guideRef} className={cn("relative aspect-[2.5/3.5] border border-emerald-300/20 rounded-lg transition-all duration-1000", GUIDE_W)}>
+                        <div className="absolute -top-px -left-px w-8 h-8 border-t-2 border-l-2 rounded-tl-lg border-emerald-300 shadow-[0_0_12px_rgba(141,234,205,0.7)]" />
+                        <div className="absolute -top-px -right-px w-8 h-8 border-t-2 border-r-2 rounded-tr-lg border-emerald-300 shadow-[0_0_12px_rgba(141,234,205,0.7)]" />
+                        <div className="absolute -bottom-px -left-px w-8 h-8 border-b-2 border-l-2 rounded-bl-lg border-emerald-300 shadow-[0_0_12px_rgba(141,234,205,0.7)]" />
+                        <div className="absolute -bottom-px -right-px w-8 h-8 border-b-2 border-r-2 rounded-br-lg border-emerald-300 shadow-[0_0_12px_rgba(141,234,205,0.7)]" />
 
                         {isAutoScan && (
                           // Own overflow-hidden layer, separate from the guide frame
@@ -1594,23 +1611,23 @@ export default function ScannerPage() {
                     (VaultScanPhaseLabel below carries the same discipline: it
                     never claims a real stage) so this only needs a fixed label. */}
                 <div className="vault-glass mb-4 flex items-center gap-2 rounded-full px-3 py-1">
-                  <span className="vault-badge-dot h-1.5 w-1.5 rounded-full bg-amber-400" />
-                  <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-amber-200">
+                  <span className="vault-badge-dot h-1.5 w-1.5 rounded-full bg-emerald-300" />
+                  <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-emerald-200">
                     Searching pattern
                   </span>
                 </div>
 
-                <div className="vault-ambient relative card-frame w-full border border-amber-500/30 bg-card shadow-[0_0_24px_-4px_rgba(212,175,55,0.35)] mb-4 overflow-hidden">
+                <div className="vault-ambient relative card-frame w-full border border-emerald-300/30 bg-card shadow-[0_0_24px_-4px_rgba(141,234,205,0.35)] mb-4 overflow-hidden">
                   <motion.div
                     className="absolute"
                     initial={{ top: 2, right: 2, bottom: 2, left: 2, opacity: 0.5 }}
                     animate={{ top: 12, right: 12, bottom: 12, left: 12, opacity: 1 }}
                     transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
                   >
-                    <div className="absolute top-0 left-0 h-4 w-4 border-t border-l border-amber-400 shadow-[0_0_10px_rgba(212,175,55,0.7)]" />
-                    <div className="absolute top-0 right-0 h-4 w-4 border-t border-r border-amber-400 shadow-[0_0_10px_rgba(212,175,55,0.7)]" />
-                    <div className="absolute bottom-0 left-0 h-4 w-4 border-b border-l border-amber-400 shadow-[0_0_10px_rgba(212,175,55,0.7)]" />
-                    <div className="absolute bottom-0 right-0 h-4 w-4 border-b border-r border-amber-400 shadow-[0_0_10px_rgba(212,175,55,0.7)]" />
+                    <div className="absolute top-0 left-0 h-4 w-4 border-t border-l border-emerald-300 shadow-[0_0_10px_rgba(141,234,205,0.7)]" />
+                    <div className="absolute top-0 right-0 h-4 w-4 border-t border-r border-emerald-300 shadow-[0_0_10px_rgba(141,234,205,0.7)]" />
+                    <div className="absolute bottom-0 left-0 h-4 w-4 border-b border-l border-emerald-300 shadow-[0_0_10px_rgba(141,234,205,0.7)]" />
+                    <div className="absolute bottom-0 right-0 h-4 w-4 border-b border-r border-emerald-300 shadow-[0_0_10px_rgba(141,234,205,0.7)]" />
                   </motion.div>
 
                   {/* Read-head: a tall gold band with a hot leading edge,
@@ -1656,6 +1673,8 @@ export default function ScannerPage() {
                   <RotateCcw className="h-4 w-4 mr-2" /> Try Again
                 </Button>
 
+                <ManualCardSearch />
+
                 {/* A failed scan is the case Sentry cannot fully explain: the
                     stage says WHERE it broke, but only the person holding the
                     card can say what they were scanning and how often it has
@@ -1693,7 +1712,7 @@ export default function ScannerPage() {
                     <p className="text-xs text-muted-foreground mt-0.5">
                       {reviewEvidenceNote ? "Review the local sample" : "Aura read"} &ldquo;<span className="font-medium text-foreground">{disambiguationCardName}</span>&rdquo;. Check the name and artwork, then select the matching card.
                     </p>
-                    {reviewEvidenceNote && <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">{reviewEvidenceNote}</p>}
+                    {reviewEvidenceNote && <p className="mt-2 text-xs text-amber-700 dark:text-emerald-200">{reviewEvidenceNote}</p>}
                     {scanEvidence.length > 0 && <p className="mt-2 text-xs text-muted-foreground">OCR observations: {scanEvidence.join(" · ")}. These readings may be wrong; compare the image and printed details before choosing.</p>}
                     {!reviewEvidenceNote && <p className="mt-2 text-xs text-muted-foreground">Aura could not verify an exact printing from the available evidence.</p>}
                   </div>
@@ -1780,6 +1799,7 @@ export default function ScannerPage() {
                 >
                   <RotateCcw className="h-4 w-4 mr-2" /> None of these — Scan Again
                 </Button>
+                {!isBulkMode && <ManualCardSearch />}
               </motion.div>
             )}
 
@@ -1791,7 +1811,7 @@ export default function ScannerPage() {
                   {scanResultCaption(scanResult.method)}
                 </p>
                 {scanEvidence.length > 0 && <p className="text-center text-xs text-muted-foreground">OCR observations: {scanEvidence.join(" · ")}. Compare these readings with the card before adding it.</p>}
-                {reviewEvidenceNote && <p className="text-center text-xs text-amber-700 dark:text-amber-300">{reviewEvidenceNote}</p>}
+                {reviewEvidenceNote && <p className="text-center text-xs text-amber-700 dark:text-emerald-200">{reviewEvidenceNote}</p>}
 
                 {/* The card itself, entering the archive. The accent is a wash in
                     the card's OWN declared color — MTG mana identity, Pokémon
@@ -1820,7 +1840,7 @@ export default function ScannerPage() {
                     grade, which Aura has no basis to report). */}
                 <div className="vault-glass rounded-2xl p-4">
                   <div className="text-center space-y-1">
-                    <h3 className={cn(cinzel.className, "text-xl sm:text-2xl leading-tight text-amber-50")}>{scanResult.name}</h3>
+                    <h3 className="font-bold text-xl sm:text-2xl leading-tight text-emerald-50">{scanResult.name}</h3>
                     <p className="text-sm text-neutral-400">
                       {scanResult.game === "YUGIOH"
                         ? "Set unverified"
@@ -1828,14 +1848,14 @@ export default function ScannerPage() {
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 py-2.5 border-y border-amber-500/15 my-3 text-center text-xs">
-                    <div className="bg-black/20 p-1.5 rounded-lg border border-amber-500/10">
+                  <div className="grid grid-cols-2 gap-2 py-2.5 border-y border-emerald-300/15 my-3 text-center text-xs">
+                    <div className="bg-black/20 p-1.5 rounded-lg border border-emerald-300/10">
                       <span className="text-[9px] text-neutral-400 block font-mono uppercase tracking-wide">Game</span>
-                      <span className="font-mono font-bold text-amber-300">{scanResult.game}</span>
+                      <span className="font-mono font-bold text-emerald-200">{scanResult.game}</span>
                     </div>
-                    <div className="bg-black/20 p-1.5 rounded-lg border border-amber-500/10">
+                    <div className="bg-black/20 p-1.5 rounded-lg border border-emerald-300/10">
                       <span className="text-[9px] text-neutral-400 block font-mono uppercase tracking-wide">Rarity</span>
-                      <span className="font-mono font-bold text-amber-300">
+                      <span className="font-mono font-bold text-emerald-200">
                         {scanResult.game === "YUGIOH" ? "Unverified" : scanResult.rarity?.replace(/_/g, " ") || "—"}
                       </span>
                     </div>
@@ -1867,6 +1887,8 @@ export default function ScannerPage() {
                   </button>
                 )}
 
+                {!addSuccess && !isAdding && !isRejecting && <ManualCardSearch />}
+
                 {/* Sits beside "Not this card?" and does a different job. That
                     button is measured, structured disagreement written onto the
                     scan row (reject-match); this is the free-text channel for
@@ -1894,7 +1916,7 @@ export default function ScannerPage() {
                     <RotateCcw className="h-4 w-4 mr-2" /> Scan Next
                   </Button>
                   <Button
-                    className="flex-1 h-12 font-semibold bg-gradient-to-r from-amber-600 via-amber-400 to-amber-500 text-neutral-950 hover:from-amber-500 hover:via-amber-300 hover:to-amber-400 shadow-[0_10px_28px_-12px_rgba(212,175,55,0.6)] border-0 disabled:opacity-60"
+                    className="flex-1 h-12 font-semibold bg-primary text-primary-foreground hover:bg-primary/90 border-0 disabled:opacity-60"
                     onClick={handleAddToCollection}
                     disabled={isAdding || addSuccess}
                   >
@@ -1929,6 +1951,7 @@ export default function ScannerPage() {
                   <div>
                     <h3 className="font-serif text-xl">Bulk scan complete</h3>
                     <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground mt-0.5">{bulkQueue.length} cards identified</p>
+                    {errorMessage && <p role="alert" className="mt-2 text-sm">{errorMessage} Review your cards before leaving.</p>}
                   </div>
                   <Button variant="outline" size="sm" onClick={resetScan} disabled={isAdding}>
                     <RotateCcw className="h-4 w-4 mr-2" /> Discard All

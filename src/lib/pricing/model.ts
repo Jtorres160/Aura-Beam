@@ -29,6 +29,7 @@ export interface PricingVariant {
   id: string;
   label: string;
   language: string;
+  product?: { id: string; name: string; set: string; number: string; primary: boolean };
 }
 
 export interface MarketQuote extends PricingScope {
@@ -45,6 +46,7 @@ export interface MarketQuote extends PricingScope {
 }
 
 export interface ProviderQuotes {
+  partial?: boolean;
   variants: PricingVariant[];
   quotes: MarketQuote[];
   sales?: Sale[];
@@ -85,6 +87,7 @@ export interface CardPricing extends Omit<ProviderQuotes, "sales" | "history"> {
   identity: PricingIdentity;
   sales: SalesSummary[];
   recentSales: Sale[];
+  priorGrades?: {variant:string; currency:string; grader:Grader; grade:string; at:string; value:number}[];
   unavailable: boolean;
 }
 

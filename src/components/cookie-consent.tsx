@@ -3,7 +3,6 @@
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Cookie, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
 
 export function CookieConsent() {
   const [isOpen, setIsOpen] = useState(false);

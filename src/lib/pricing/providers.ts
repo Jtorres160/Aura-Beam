@@ -126,6 +126,34 @@ export function parsePokemon(payload: unknown, identity: PricingIdentity, at: st
   return { variants, quotes: uniqueScopes(quotes) };
 }
 
+// TCGdex uses hyphenated finish names. Never strip edition qualifiers to make a match.
+export function parseTcgDex(payload: unknown, identity: PricingIdentity, at: string): ProviderQuotes {
+  const card = requiredObject(payload);
+  const set = requiredObject(card.set);
+  const prices = requiredObject(object(card.pricing)?.tcgplayer);
+  const updated = sourceDate(prices.updated);
+  if (identity.game !== "POKEMON" || card.id !== identity.externalId ||
+      card.id !== `${set.id}-${card.localId}` || typeof card.name !== "string" ||
+      typeof set.name !== "string" || typeof card.localId !== "string" ||
+      prices.unit !== "USD" || !updated) throw new PriceSourceError("invalid");
+  const variants: ProviderQuotes["variants"] = [];
+  const quotes: MarketQuote[] = [];
+  const finishes = [["normal","normal"],["holofoil","holofoil"],["reverse-holofoil","reverseholofoil"]] as const;
+  const primary = Object.keys(prices).filter(k => k !== "reverse-holofoil" && object(prices[k]));
+  for (const [key,id] of finishes) {
+    const row = object(prices[key]);
+    if (!row || !Number.isSafeInteger(row.productId) || Number(row.productId) < 1) continue;
+    const product = { id: String(row.productId), name: card.name, set: set.name, number: card.localId,
+      primary: primary.length === 1 && primary[0] === key };
+    const match = `TCGdex ${card.id} · ${set.name} #${card.localId} · EN · TCGplayer ${product.id}`;
+    const value = quote(scope(id, "USD"), "TCGplayer via TCGdex", match, at, row.marketPrice, row.lowPrice, updated);
+    value.sourceUrl = "https://www.tcgplayer.com/product/" + product.id;
+    variants.push({ id, label: variantLabel(id), language:"en", product });
+    if (value.market !== null || value.listingLow !== null) quotes.push(value);
+  }
+  return { variants, quotes };
+}
+
 function uniqueScopes(quotes: MarketQuote[]) {
   const counts = new Map<string, number>();
   for (const item of quotes) {
@@ -319,7 +347,7 @@ export function parseTcgApiHistory(payload: unknown, mappings: ProductMatch[]): 
   }));
 }
 
-async function paidJson(url: string, deadline: number, headers?: Record<string, string>) {
+export async function pricingJson(url: string, deadline: number, headers?: Record<string, string>) {
   const timeout = Math.min(2_000, deadline - Date.now());
   if (timeout < 1) throw new PriceSourceError("temporary");
   let response: Response;
@@ -366,6 +394,12 @@ export function priceAdapters(identity: PricingIdentity, mappings: ProductMatch[
       lookup: async (deadline) => parsePokemon(
         await fetchPokemonCardById(identity.externalId, { ...nativeBudget, deadline }), identity, new Date().toISOString()),
     });
+    if (process.env.PRICING_TCGDEX_ENABLED !== "0") adapters.push({
+      ...nativeDefaults, id: "tcgdex", dailyLimit: 2500, spacingMs: 200,
+      lookup: async deadline => parseTcgDex(
+        await pricingJson("https://api.tcgdex.net/v2/en/cards/" + encodeURIComponent(identity.externalId), deadline),
+        identity, new Date().toISOString()),
+    });
     const key = process.env.SCRYDEX_API_KEY;
     const team = process.env.SCRYDEX_TEAM_ID;
     if (key && team && process.env.PRICING_SCRYDEX_ENABLED === "1") adapters.push({
@@ -373,7 +407,7 @@ export function priceAdapters(identity: PricingIdentity, mappings: ProductMatch[
       dailyLimit: configuredLimit(process.env.PRICING_SCRYDEX_DAILY_LIMIT, 100), spacingMs: 1_500,
       lookup: async (deadline) => {
         const url = `https://api.scrydex.com/pokemon/v1/cards/${encodeURIComponent(identity.externalId)}?include=prices&casing=snake`;
-        const payload = await paidJson(url, deadline, { "X-Api-Key": key, "X-Team-ID": team });
+        const payload = await pricingJson(url, deadline, { "X-Api-Key": key, "X-Team-ID": team });
         return parseScrydex(payload, identity, new Date().toISOString());
       },
     });
@@ -388,7 +422,7 @@ export function priceAdapters(identity: PricingIdentity, mappings: ProductMatch[
         keepHistory: process.env.PRICING_PRICECHARTING_HISTORY === "1",
         lookup: async (deadline) => {
           const query = new URLSearchParams({ id: mapping.productId, t: token });
-          const payload = await paidJson(`https://www.pricecharting.com/api/product?${query}`, deadline);
+          const payload = await pricingJson(`https://www.pricecharting.com/api/product?${query}`, deadline);
           return parsePriceCharting(payload, mapping, new Date().toISOString());
         },
       });
@@ -410,11 +444,11 @@ export function priceAdapters(identity: PricingIdentity, mappings: ProductMatch[
         keepHistory: true, creditsPerRequest: 2,
         dailyLimit: configuredLimit(process.env.PRICING_TCG_API_DAILY_CREDITS, 200),
         lookup: async (deadline) => {
-          const payload = await paidJson(`https://api.tcgapi.dev/v1/cards/${id}/prices?include=ebay_sales`, deadline, { "X-API-Key": tcgKey });
+          const payload = await pricingJson(`https://api.tcgapi.dev/v1/cards/${id}/prices?include=ebay_sales`, deadline, { "X-API-Key": tcgKey });
           return parseTcgApi(payload, group, new Date().toISOString());
         },
         historyLookup: async (deadline) => {
-          const payload = await paidJson(`https://api.tcgapi.dev/v1/cards/${id}/history?range=all&include=ebay`, deadline, { "X-API-Key": tcgKey });
+          const payload = await pricingJson(`https://api.tcgapi.dev/v1/cards/${id}/history?range=all&include=ebay`, deadline, { "X-API-Key": tcgKey });
           return { variants: [], quotes: [], history: parseTcgApiHistory(payload, group) };
         },
       });
